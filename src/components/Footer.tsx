@@ -75,6 +75,11 @@ export function Footer() {
               </Link>
             </li>
             <li>
+              <Link to="/live-translate" className="hover:text-[#FBBF24] transition-colors">
+                Live Translation
+              </Link>
+            </li>
+            <li>
               <Link to="/dashboard" className="hover:text-[#FBBF24] transition-colors">
                 Client Portal
               </Link>

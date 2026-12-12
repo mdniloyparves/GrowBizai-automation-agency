@@ -6,9 +6,12 @@ import {
   CheckCircle2,
   CreditCard,
   Database,
+  FileSpreadsheet,
+  Link2,
   MessageSquare,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -19,6 +22,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AI_TIER_DEFAULTS } from '../data/catalogDefaults';
+import {
+  downloadCrmExportCsv,
+  fetchCrmStatus,
+  syncLeadToCrms,
+  type CrmStatusResponse,
+  type CrmSyncResponse,
+  type CrmTarget,
+} from '../services/crmSyncService';
 import { useAuth } from '../context/AuthContext';
 import {
   adminUpdateSubscription,
@@ -186,6 +197,15 @@ export function AdminPage() {
   const [leadFilter, setLeadFilter] = useState<'ALL' | LeadStatus>('ALL');
   const [leadSearch, setLeadSearch] = useState('');
 
+  // CRM Sync state
+  const [crmStatus, setCrmStatus] = useState<CrmStatusResponse | null>(null);
+  const [adminCrmTargets, setAdminCrmTargets] = useState<CrmTarget[]>(['hubspot', 'salesforce']);
+  const [syncingLeadId, setSyncingLeadId] = useState<string | null>(null);
+  const [bulkSyncingCrm, setBulkSyncingCrm] = useState(false);
+  const [crmSyncByLeadId, setCrmSyncByLeadId] = useState<
+    Record<string, CrmSyncResponse['results']>
+  >({});
+
   // Product Form Modal
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -248,6 +268,7 @@ export function AdminPage() {
         userItems,
         quotaItems,
         msgCount,
+        crmRes,
       ] = await Promise.all([
         fetchProducts(),
         fetchPlans(),
@@ -258,6 +279,7 @@ export function AdminPage() {
         fetchAllUsers(),
         fetchAllUserAIQuotas(),
         fetchTotalAssistantMessagesCountForAdmin(),
+        fetchCrmStatus(),
       ]);
       setProducts(prodRes.items);
       setUsingDefaultProducts(prodRes.usingDefaults);
@@ -271,6 +293,7 @@ export function AdminPage() {
       setUsersList(userItems);
       setQuotas(quotaItems);
       setTotalStoredMessages(msgCount);
+      setCrmStatus(crmRes);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to load admin records.');
     } finally {
@@ -535,6 +558,128 @@ export function AdminPage() {
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to delete lead.');
     }
+  };
+
+  const toggleAdminCrmTarget = (target: CrmTarget) => {
+    setAdminCrmTargets((prev) => {
+      if (prev.includes(target)) {
+        return prev.length === 1 ? prev : prev.filter((item) => item !== target);
+      }
+      return [...prev, target];
+    });
+  };
+
+  const handleSyncLeadToCrm = async (lead: AgencyLead) => {
+    setSyncingLeadId(lead.id);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const response = await syncLeadToCrms({
+        source: 'admin_sync',
+        targets: adminCrmTargets,
+        contact: {
+          email: lead.email,
+          name: lead.name,
+          company: lead.company,
+          serviceInterest: lead.serviceInterest,
+          budgetRange: lead.budgetRange,
+          message: lead.message,
+        },
+      });
+      setCrmSyncByLeadId((prev) => ({
+        ...prev,
+        [lead.id]: response.results,
+      }));
+      const summary = adminCrmTargets
+        .map((target) => {
+          const outcome = response.results[target];
+          const label = target === 'hubspot' ? 'HubSpot' : 'Salesforce';
+          if (!outcome) return `${label}: skipped`;
+          if (outcome.status === 'synced') return `${label}: synced`;
+          if (outcome.status === 'not_configured') return `${label}: server secret not configured`;
+          return `${label}: error (${outcome.message})`;
+        })
+        .join(' | ');
+      setActionNotice(`CRM sync completed for ${lead.email} — ${summary}`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to sync lead to CRM.');
+    } finally {
+      setSyncingLeadId(null);
+    }
+  };
+
+  const handleBulkSyncFilteredLeads = async () => {
+    if (filteredLeads.length === 0) return;
+    setBulkSyncingCrm(true);
+    setActionError(null);
+    setActionNotice(null);
+    const batch = filteredLeads.slice(0, 20);
+    let syncedCount = 0;
+    let failedCount = 0;
+    try {
+      for (const lead of batch) {
+        try {
+          const response = await syncLeadToCrms({
+            source: 'admin_sync',
+            targets: adminCrmTargets,
+            contact: {
+              email: lead.email,
+              name: lead.name,
+              company: lead.company,
+              serviceInterest: lead.serviceInterest,
+              budgetRange: lead.budgetRange,
+              message: lead.message,
+            },
+          });
+          setCrmSyncByLeadId((prev) => ({
+            ...prev,
+            [lead.id]: response.results,
+          }));
+          const hasLiveSync = Object.values(response.results).some(
+            (outcome) => outcome?.status === 'synced',
+          );
+          if (hasLiveSync) syncedCount += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
+      const suffix =
+        filteredLeads.length > batch.length
+          ? ` (processed first ${batch.length} of ${filteredLeads.length} filtered leads)`
+          : '';
+      setActionNotice(
+        `Processed ${batch.length} lead(s) across ${adminCrmTargets.join(' & ')}: ${syncedCount} live CRM sync(s)${
+          failedCount > 0 ? `, ${failedCount} failed` : ''
+        }${suffix}.`,
+      );
+    } finally {
+      setBulkSyncingCrm(false);
+    }
+  };
+
+  const handleExportLeadsCsv = () => {
+    if (filteredLeads.length === 0) return;
+    downloadCrmExportCsv(
+      `growbizai-crm-leads-${new Date().toISOString().slice(0, 10)}.csv`,
+      filteredLeads.map((lead) => {
+        const parts = lead.name.trim().split(/\s+/);
+        const firstName = parts[0] || '';
+        const lastName = parts.slice(1).join(' ');
+        return {
+          firstName,
+          lastName,
+          email: lead.email,
+          company: lead.company || '',
+          leadSource: 'GrowBizAI Agency Console',
+          status: lead.status,
+          serviceInterest: lead.serviceInterest,
+          budgetRange: lead.budgetRange,
+          roiAndNotes: lead.message,
+          createdAt: lead.createdAt.toISOString(),
+        };
+      }),
+    );
+    setActionNotice(`Exported ${filteredLeads.length} CRM-ready lead(s) to CSV.`);
   };
 
   // AirTM Payment Handlers
@@ -1533,6 +1678,91 @@ export function AdminPage() {
             </div>
           </div>
 
+          {/* CRM Integration Bar */}
+          <div className="glass-card rounded-xl p-4 border border-cyan-500/20 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                  <Link2 className="w-3.5 h-3.5 text-cyan-400" />
+                  CRM Sync Status
+                </span>
+                <span
+                  className={
+                    crmStatus?.hubspot.configured
+                      ? 'text-[#10B981] font-medium'
+                      : 'text-amber-300 font-medium'
+                  }
+                >
+                  HubSpot:{' '}
+                  {crmStatus?.hubspot.configured ? 'Connected via Server Secret' : 'Awaiting Secret'}
+                </span>
+                <span className="text-slate-600">|</span>
+                <span
+                  className={
+                    crmStatus?.salesforce.configured
+                      ? 'text-[#10B981] font-medium'
+                      : 'text-amber-300 font-medium'
+                  }
+                >
+                  Salesforce:{' '}
+                  {crmStatus?.salesforce.configured
+                    ? 'Connected via Server Secret'
+                    : 'Awaiting Secret'}
+                </span>
+              </div>
+              <p className="text-xs text-[#94A3B8]">
+                Configure{' '}
+                <code className="text-slate-300 font-mono">HUBSPOT_ACCESS_TOKEN</code>,{' '}
+                <code className="text-slate-300 font-mono">SALESFORCE_INSTANCE_URL</code> +{' '}
+                <code className="text-slate-300 font-mono">SALESFORCE_ACCESS_TOKEN</code> or{' '}
+                <code className="text-slate-300 font-mono">SALESFORCE_WEBHOOK_URL</code> in{' '}
+                <span className="text-slate-200">Settings &gt; Secrets</span>, or export CRM CSV anytime.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {(['hubspot', 'salesforce'] as const).map((target) => {
+                const active = adminCrmTargets.includes(target);
+                const label = target === 'hubspot' ? 'HubSpot' : 'Salesforce';
+                return (
+                  <button
+                    key={target}
+                    type="button"
+                    onClick={() => toggleAdminCrmTarget(target)}
+                    aria-pressed={active}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200'
+                        : 'bg-[#090D16] border-slate-800 text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    {active ? `✓ ${label}` : label}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                disabled={bulkSyncingCrm || filteredLeads.length === 0}
+                onClick={() => void handleBulkSyncFilteredLeads()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg btn-cyan disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${bulkSyncingCrm ? 'animate-spin' : ''}`} />
+                {bulkSyncingCrm ? 'Syncing...' : `Sync Filtered (${Math.min(filteredLeads.length, 20)})`}
+              </button>
+
+              <button
+                type="button"
+                disabled={filteredLeads.length === 0}
+                onClick={handleExportLeadsCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-700 hover:border-slate-500 text-slate-200 hover:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#10B981]" />
+                Export CRM CSV
+              </button>
+            </div>
+          </div>
+
           <div className="glass-card rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -1554,68 +1784,103 @@ export function AdminPage() {
                       </td>
                     </tr>
                   ) : (
-                    filteredLeads.map((lead) => (
-                      <tr key={lead.id} className="hover:bg-white/[0.02] transition-colors align-top">
-                        <td className="py-3.5 px-4">
-                          <p className="font-medium text-white">{lead.name}</p>
-                          <p className="text-xs text-[#94A3B8]">{lead.email}</p>
-                          {lead.company && (
-                            <p className="text-xs text-slate-500 mt-0.5">{lead.company}</p>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 text-xs">
-                          <p className="text-slate-200 font-medium">{lead.serviceInterest}</p>
-                          <p className="text-[#94A3B8] font-mono mt-0.5">{lead.budgetRange}</p>
-                        </td>
-                        <td className="py-3.5 px-4 text-xs text-[#94A3B8] max-w-xs">
-                          <p className="line-clamp-3 leading-relaxed">{lead.message}</p>
-                        </td>
-                        <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-[#94A3B8] whitespace-nowrap">
-                          {lead.createdAt.toLocaleDateString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                          })}
-                        </td>
-                        <td className="py-3.5 px-4 text-xs">
-                          <span
-                            className={
-                              lead.status === 'NEW'
-                                ? 'text-cyan-300 font-medium'
-                                : lead.status === 'CONTACTED'
-                                  ? 'text-[#F59E0B] font-medium'
-                                  : 'text-[#10B981] font-medium'
-                            }
-                          >
-                            {lead.status}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          <div className="inline-flex items-center justify-end gap-2">
-                            <select
-                              aria-label={`Change status for ${lead.name}`}
-                              value={lead.status}
-                              onChange={(e) =>
-                                void handleLeadStatus(lead.id, e.target.value as LeadStatus)
+                    filteredLeads.map((lead) => {
+                      const syncResults = crmSyncByLeadId[lead.id];
+                      return (
+                        <tr key={lead.id} className="hover:bg-white/[0.02] transition-colors align-top">
+                          <td className="py-3.5 px-4">
+                            <p className="font-medium text-white">{lead.name}</p>
+                            <p className="text-xs text-[#94A3B8]">{lead.email}</p>
+                            {lead.company && (
+                              <p className="text-xs text-slate-500 mt-0.5">{lead.company}</p>
+                            )}
+                            {syncResults && (
+                              <div className="mt-2 space-y-1 text-[11px]">
+                                {(['hubspot', 'salesforce'] as const).map((target) => {
+                                  const outcome = syncResults[target];
+                                  if (!outcome) return null;
+                                  const label = target === 'hubspot' ? 'HubSpot' : 'Salesforce';
+                                  return (
+                                    <p
+                                      key={target}
+                                      className={
+                                        outcome.status === 'synced'
+                                          ? 'text-[#10B981]'
+                                          : outcome.status === 'not_configured'
+                                            ? 'text-amber-300'
+                                            : 'text-rose-400'
+                                      }
+                                    >
+                                      {label}: {outcome.message}
+                                    </p>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs">
+                            <p className="text-slate-200 font-medium">{lead.serviceInterest}</p>
+                            <p className="text-[#94A3B8] font-mono mt-0.5">{lead.budgetRange}</p>
+                          </td>
+                          <td className="py-3.5 px-4 text-xs text-[#94A3B8] max-w-xs">
+                            <p className="line-clamp-3 leading-relaxed">{lead.message}</p>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-[#94A3B8] whitespace-nowrap">
+                            {lead.createdAt.toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs">
+                            <span
+                              className={
+                                lead.status === 'NEW'
+                                  ? 'text-cyan-300 font-medium'
+                                  : lead.status === 'CONTACTED'
+                                    ? 'text-[#F59E0B] font-medium'
+                                    : 'text-[#10B981] font-medium'
                               }
-                              className="px-2.5 py-1.5 text-xs input-obsidian rounded-md"
                             >
-                              <option value="NEW">NEW</option>
-                              <option value="CONTACTED">CONTACTED</option>
-                              <option value="CLOSED">CLOSED</option>
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteLead(lead.id)}
-                              aria-label={`Delete lead ${lead.name}`}
-                              className="p-1.5 text-rose-400 hover:text-rose-300 border border-slate-800 hover:border-rose-800 rounded-md transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                              {lead.status}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={syncingLeadId === lead.id || bulkSyncingCrm}
+                                onClick={() => void handleSyncLeadToCrm(lead)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-cyan-500/35 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                              >
+                                <Link2 className="w-3 h-3" />
+                                {syncingLeadId === lead.id ? 'Syncing...' : 'Sync CRM'}
+                              </button>
+                              <select
+                                aria-label={`Change status for ${lead.name}`}
+                                value={lead.status}
+                                onChange={(e) =>
+                                  void handleLeadStatus(lead.id, e.target.value as LeadStatus)
+                                }
+                                className="px-2.5 py-1.5 text-xs input-obsidian rounded-md"
+                              >
+                                <option value="NEW">NEW</option>
+                                <option value="CONTACTED">CONTACTED</option>
+                                <option value="CLOSED">CLOSED</option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteLead(lead.id)}
+                                aria-label={`Delete lead ${lead.name}`}
+                                className="p-1.5 text-rose-400 hover:text-rose-300 border border-slate-800 hover:border-rose-800 rounded-md transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

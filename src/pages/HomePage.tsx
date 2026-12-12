@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowRight, BarChart3, Check, CheckCircle2, ChevronRight, LayoutDashboard } from 'lucide-react';
+import { ArrowRight, BarChart3, Check, CheckCircle2, ChevronRight, FileSpreadsheet, Languages, LayoutDashboard, Link2 } from 'lucide-react';
+import { AiRoiCalculator, type RoiEstimateSummary } from '../components/AiRoiCalculator';
 import { ClientTestimonialsCarousel } from '../components/ClientTestimonialsCarousel';
 import { FaqSection } from '../components/FaqSection';
 import { GrowBizIntroVideo } from '../components/GrowBizIntroVideo';
@@ -20,8 +21,17 @@ import {
   saveKeywordProState,
   type AirtmOrderRecord,
 } from '../data/keywordProDefaults';
+import {
+  downloadCrmExportCsv,
+  fetchCrmStatus,
+  syncLeadToCrms,
+  type CrmStatusResponse,
+  type CrmSyncResponse,
+  type CrmTarget,
+} from '../services/crmSyncService';
 import { fetchPlans, fetchProducts, submitLead } from '../services/firestoreService';
 import type { PricingPlan, SaasProduct } from '../types/domain';
+import { DISPOSABLE_EMAIL_ERROR_MESSAGE, isDisposableEmail } from '../utils/emailValidation';
 
 export function HomePage() {
   const location = useLocation();
@@ -44,15 +54,43 @@ export function HomePage() {
   const [leadSubmitting, setLeadSubmitting] = useState(false);
   const [leadError, setLeadError] = useState<string | null>(null);
   const [submittedLeadId, setSubmittedLeadId] = useState<string | null>(null);
+  const [appliedRoiSummary, setAppliedRoiSummary] = useState<RoiEstimateSummary | null>(null);
+  const [crmStatus, setCrmStatus] = useState<CrmStatusResponse>({
+    hubspot: { configured: false, mode: 'unconfigured' },
+    salesforce: { configured: false, mode: 'unconfigured' },
+  });
+  const [leadCrmTargets, setLeadCrmTargets] = useState<CrmTarget[]>(['hubspot', 'salesforce']);
+  const [leadCrmSyncResult, setLeadCrmSyncResult] = useState<{
+    syncResponse: CrmSyncResponse | null;
+    leadSnapshot: {
+      name: string;
+      email: string;
+      company: string;
+      service: string;
+      budget: string;
+      message: string;
+    };
+  } | null>(null);
 
   useEffect(() => {
     let mounted = true;
     async function load() {
       try {
-        const [prodRes, planRes] = await Promise.all([fetchProducts(), fetchPlans()]);
+        const [prodRes, planRes, crmRes] = await Promise.all([
+          fetchProducts(),
+          fetchPlans(),
+          fetchCrmStatus(),
+        ]);
         if (mounted) {
           setProducts(prodRes.items);
           setPlans(planRes.items);
+          setCrmStatus(crmRes);
+          const activeCrms: CrmTarget[] = [];
+          if (crmRes.hubspot.configured) activeCrms.push('hubspot');
+          if (crmRes.salesforce.configured) activeCrms.push('salesforce');
+          if (activeCrms.length > 0) {
+            setLeadCrmTargets(activeCrms);
+          }
         }
       } catch (err) {
         console.error('Catalog load fallback:', err);
@@ -79,6 +117,32 @@ export function HomePage() {
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const handleApplyRoiEstimate = (summary: RoiEstimateSummary) => {
+    if (summary.presetLabel === 'Sales & WhatsApp Leads') {
+      setLeadService('WhatsApp & CRM Automation');
+    } else if (summary.presetLabel === 'Voice AI Reception') {
+      setLeadService('AI Chatbots & Support Agents');
+    } else {
+      setLeadService('Custom AI Workflows');
+    }
+
+    if (summary.planMonthlyCost === 2400) {
+      setLeadBudget('Automation Sprint ($2,400/mo)');
+    } else {
+      setLeadBudget('SaaS Plan ($19 - $199/mo)');
+    }
+
+    setAppliedRoiSummary(summary);
+    setLeadMessage(
+      `ROI Estimate (${summary.presetLabel}): ${summary.teamSize} staff × ${summary.weeklyHoursPerPerson} hrs/wk at $${summary.hourlyRate}/hr with ${summary.automationPct}% automation -> ~${summary.hoursSavedMonthly.toLocaleString()} hrs/mo saved and $${summary.netMonthlySavings.toLocaleString()}/mo net savings ($${summary.annualNetSavings.toLocaleString()}/yr) on ${summary.planLabel}.`,
+    );
+    setLeadError(null);
+    setLeadFieldErrors((prev) => ({ ...prev, message: undefined }));
+    setSubmittedLeadId(null);
+    setLeadCrmSyncResult(null);
+    scrollToSection('consultation');
   };
 
   const handleOpenSubscribe = (product: SaasProduct) => {
@@ -126,6 +190,8 @@ export function HomePage() {
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       nextFieldErrors.email = 'Enter a valid business email address.';
+    } else if (isDisposableEmail(trimmedEmail)) {
+      nextFieldErrors.email = DISPOSABLE_EMAIL_ERROR_MESSAGE;
     }
     if (trimmedMessage.length < 5) {
       nextFieldErrors.message = 'Please describe your workflow or project goals (min 5 characters).';
@@ -145,19 +211,60 @@ export function HomePage() {
     setLeadFieldErrors({});
     setLeadSubmitting(true);
     try {
-      const created = await submitLead({
-        name: trimmedName,
-        email: trimmedEmail,
-        company: leadCompany.trim(),
-        serviceInterest: leadService,
-        budgetRange: leadBudget,
-        message: trimmedMessage,
-      });
+      const trimmedCompany = leadCompany.trim();
+      const [created, crmResp] = await Promise.all([
+        submitLead({
+          name: trimmedName,
+          email: trimmedEmail,
+          company: trimmedCompany,
+          serviceInterest: leadService,
+          budgetRange: leadBudget,
+          message: trimmedMessage,
+        }),
+        leadCrmTargets.length > 0
+          ? syncLeadToCrms({
+              source: 'consultation',
+              targets: leadCrmTargets,
+              contact: {
+                name: trimmedName,
+                email: trimmedEmail,
+                company: trimmedCompany,
+                serviceInterest: leadService,
+                budgetRange: leadBudget,
+                message: trimmedMessage,
+              },
+              ...(appliedRoiSummary
+                ? {
+                    roiSummary: {
+                      presetLabel: appliedRoiSummary.presetLabel,
+                      teamSize: appliedRoiSummary.teamSize,
+                      weeklyHoursPerPerson: appliedRoiSummary.weeklyHoursPerPerson,
+                      hourlyRate: appliedRoiSummary.hourlyRate,
+                      automationPct: appliedRoiSummary.automationPct,
+                      planId: appliedRoiSummary.planId,
+                    },
+                  }
+                : {}),
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       setSubmittedLeadId(created.id);
+      setLeadCrmSyncResult({
+        syncResponse: crmResp,
+        leadSnapshot: {
+          name: trimmedName,
+          email: trimmedEmail,
+          company: trimmedCompany,
+          service: leadService,
+          budget: leadBudget,
+          message: trimmedMessage,
+        },
+      });
       setLeadName('');
       setLeadEmail('');
       setLeadCompany('');
       setLeadMessage('');
+      setAppliedRoiSummary(null);
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : '';
       const friendlyMsg =
@@ -324,6 +431,15 @@ export function HomePage() {
                   <span>Live appointment &amp; order lookups</span>
                 </li>
               </ul>
+              <div className="mt-5 pt-4 border-t border-slate-800/70">
+                <Link
+                  to="/live-translate"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold btn-secondary-glass rounded-lg whitespace-nowrap hover:border-[#10B981]/50 hover:text-[#10B981] transition-colors"
+                >
+                  <Languages className="w-4 h-4 text-[#10B981] shrink-0" />
+                  <span>Try Live Speech Translator</span>
+                </Link>
+              </div>
             </div>
 
             <div className="lg:col-span-3 glass-card glass-card-hover rounded-xl p-8 grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
@@ -536,7 +652,10 @@ export function HomePage() {
       {/* 4. Interactive Client Success Stories & Testimonials Carousel */}
       <ClientTestimonialsCarousel onBookConsultation={() => scrollToSection('consultation')} />
 
-      {/* 5. Frequently Asked Questions */}
+      {/* 5. Interactive AI Automation ROI Calculator */}
+      <AiRoiCalculator onApplyToConsultation={handleApplyRoiEstimate} />
+
+      {/* 6. Frequently Asked Questions */}
       <FaqSection onContactClick={() => scrollToSection('consultation')} />
 
       {/* 6. Lead Capture Contact Form */}
@@ -561,24 +680,85 @@ export function HomePage() {
                 <div className="py-6 space-y-4" role="status" aria-live="polite">
                   <div className="flex items-start gap-3">
                     <CheckCircle2 className="w-6 h-6 text-[#10B981] shrink-0 mt-0.5" />
-                    <div>
+                    <div className="space-y-1.5">
                       <h3 className="font-display text-lg font-semibold text-white">
                         Consultation Request Received
                       </h3>
-                      <p className="text-sm text-[#94A3B8] mt-1 leading-relaxed">
+                      <p className="text-sm text-[#94A3B8] leading-relaxed">
                         Your inquiry has been logged for review by our engineering directors.
                         Reference ID:{' '}
                         <span className="font-mono text-xs text-[#FBBF24]">{submittedLeadId}</span>.
                       </p>
+                      {leadCrmSyncResult?.syncResponse && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs pt-1">
+                          {(['hubspot', 'salesforce'] as const).map((crm) => {
+                            const outcome = leadCrmSyncResult.syncResponse?.results[crm];
+                            if (!outcome) return null;
+                            const label = crm === 'hubspot' ? 'HubSpot' : 'Salesforce';
+                            return (
+                              <span
+                                key={crm}
+                                className={
+                                  outcome.status === 'synced'
+                                    ? 'text-[#10B981] font-medium'
+                                    : outcome.status === 'error'
+                                      ? 'text-rose-400'
+                                      : 'text-[#94A3B8]'
+                                }
+                              >
+                                {label}:{' '}
+                                {outcome.status === 'synced'
+                                  ? outcome.recordId
+                                    ? `Synced (${outcome.recordId})`
+                                    : 'Synced'
+                                  : outcome.status === 'not_configured'
+                                    ? 'Ready (configure token in Secrets or export CSV)'
+                                    : outcome.message}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSubmittedLeadId(null)}
-                    className="px-4 py-2 text-xs font-medium btn-secondary-glass rounded-lg"
-                  >
-                    Submit Another Request
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubmittedLeadId(null);
+                        setLeadCrmSyncResult(null);
+                      }}
+                      className="px-4 py-2 text-xs font-medium btn-secondary-glass rounded-lg"
+                    >
+                      Submit Another Request
+                    </button>
+                    {leadCrmSyncResult && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const snap = leadCrmSyncResult.leadSnapshot;
+                          const parts = snap.name.split(/\s+/);
+                          downloadCrmExportCsv(`GrowBizAI-CRM-Lead-${submittedLeadId}.csv`, [
+                            {
+                              firstName: parts.length > 1 ? parts[0] : '',
+                              lastName: parts.length > 1 ? parts.slice(1).join(' ') : snap.name,
+                              email: snap.email,
+                              company: snap.company || (snap.email.split('@')[1] || 'Prospect'),
+                              leadSource: 'GrowBizAI Consultation',
+                              status: 'NEW',
+                              serviceInterest: snap.service,
+                              budgetRange: snap.budget,
+                              roiAndNotes: snap.message,
+                            },
+                          ]);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium btn-secondary-glass rounded-lg"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                        <span>Export CRM CSV</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <form onSubmit={handleLeadSubmit} className="space-y-5" noValidate>
@@ -733,11 +913,45 @@ export function HomePage() {
                     </p>
                   )}
 
-                  <div className="flex items-center justify-end">
+                  <div className="pt-2 border-t border-slate-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs text-[#94A3B8]">
+                        <Link2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" aria-hidden="true" />
+                        <span>Sync lead to CRM:</span>
+                      </span>
+                      {(['hubspot', 'salesforce'] as const).map((target) => {
+                        const active = leadCrmTargets.includes(target);
+                        const isLive = crmStatus[target].configured;
+                        const label = target === 'hubspot' ? 'HubSpot' : 'Salesforce';
+                        return (
+                          <button
+                            key={target}
+                            type="button"
+                            onClick={() =>
+                              setLeadCrmTargets((prev) =>
+                                prev.includes(target)
+                                  ? prev.filter((item) => item !== target)
+                                  : [...prev, target],
+                              )
+                            }
+                            aria-pressed={active}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                              active
+                                ? 'bg-[#10B981]/15 border-[#10B981]/50 text-[#10B981]'
+                                : 'bg-[#060B19]/70 border-slate-800 text-[#94A3B8] hover:text-white'
+                            }`}
+                          >
+                            <span>{label}</span>
+                            {isLive && <span className="text-[10px] text-[#FBBF24]">· Live</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     <button
                       type="submit"
                       disabled={leadSubmitting}
-                      className="px-6 py-2.5 text-sm font-semibold btn-primary-glow disabled:opacity-50 rounded-lg"
+                      className="px-6 py-2.5 text-sm font-semibold btn-primary-glow disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0"
                     >
                       {leadSubmitting ? 'Sending Request...' : 'Request Consultation'}
                     </button>

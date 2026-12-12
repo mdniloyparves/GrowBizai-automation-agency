@@ -22,6 +22,7 @@ import { IntroVideoPage } from './pages/IntroVideoPage';
 import { KeywordProPage } from './pages/KeywordProPage';
 import { LeadFlowPage } from './pages/LeadFlowPage';
 import { LexVaultDemoPage } from './pages/LexVaultDemoPage';
+import { LiveTranslatePage } from './pages/LiveTranslatePage';
 import { LoginPage } from './pages/LoginPage';
 import { PricingPage } from './pages/PricingPage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
@@ -146,6 +147,7 @@ function AppShell() {
           />
           <Route path="/service" element={<ServicePage />} />
           <Route path="/services" element={<Navigate to="/service" replace />} />
+          <Route path="/live-translate" element={<LiveTranslatePage />} />
           <Route path="/pricing" element={<PricingPage />} />
           <Route path="/about" element={<AboutPage />} />
           <Route path="/contact" element={<ContactPage />} />

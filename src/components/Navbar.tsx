@@ -20,6 +20,7 @@ export function Navbar() {
     { to: '/', label: 'Home', alwaysVisible: true, tone: 'red' },
     { to: '/pricing', label: 'Prices', alwaysVisible: true, tone: 'gold' },
     { to: '/service', label: 'Service', alwaysVisible: true, tone: 'gold' },
+    { to: '/live-translate', label: 'Live Translate', alwaysVisible: false, tone: 'emerald' },
     { to: '/ai-assistant', label: 'AI Assistant', alwaysVisible: false, tone: 'emerald' },
   ];
 

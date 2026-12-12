@@ -4,7 +4,24 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, Modality, Type, type LiveServerMessage } from '@google/genai';
+import { WebSocket, WebSocketServer } from 'ws';
+import {
+  DISPOSABLE_EMAIL_ERROR_MESSAGE,
+  isDisposableEmail,
+} from './src/utils/emailValidation.ts';
+
+const liveAi = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1715,7 +1732,995 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.get('/api/live-translate/voices', async (_req: Request, res: Response) => {
+    if (!liveAi) {
+      res.status(500).json({ error: 'Server AI configuration is unavailable.' });
+      return;
+    }
+
+    try {
+      const { voices = [] } = await liveAi.voices.list({
+        type: ['prebuilt'],
+        page_size: 100,
+      });
+
+      const presetVoices = voices
+        .filter(
+          (v) =>
+            typeof v.id === 'string' &&
+            v.id.length > 0 &&
+            !v.id.startsWith('voice_') &&
+            !v.id.startsWith('voicekey_'),
+        )
+        .slice(0, 60)
+        .map((v) => ({
+          id: v.id ?? '',
+          displayName: v.display_name || v.id || '',
+          gender: v.gender || '',
+          languageCode: v.language_code || '',
+          accent: v.accent || '',
+        }));
+
+      res.json({ voices: presetVoices });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to load preset voices.';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  const ROI_PLAN_OPTIONS: Record<string, { label: string; monthlyCost: number }> = {
+    'saas-starter': { label: 'SaaS Platform ($49/mo)', monthlyCost: 49 },
+    'growth-suite': { label: 'Growth Suite ($149/mo)', monthlyCost: 149 },
+    'agency-sprint': { label: 'Automation Sprint ($2,400/mo)', monthlyCost: 2400 },
+  };
+
+  function escapeHtmlText(value: string): string {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function isSafeHttpsWebhookUrl(rawUrl: string): boolean {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host === '[::1]' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal')
+      ) {
+        return false;
+      }
+      if (/^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) {
+        return false;
+      }
+      const match172 = /^172\.(\d{1,3})\./.exec(host);
+      if (match172) {
+        const secondOctet = Number(match172[1]);
+        if (secondOctet >= 16 && secondOctet <= 31) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function formatSignedUsdServer(amount: number): string {
+    const abs = Math.abs(Math.round(amount)).toLocaleString('en-US');
+    return amount >= 0 ? `$${abs}` : `-$${abs}`;
+  }
+
+  app.post(
+    '/api/roi-calculator/send-breakdown',
+    express.json({ limit: '64kb' }),
+    async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as {
+        email?: unknown;
+        presetLabel?: unknown;
+        teamSize?: unknown;
+        weeklyHoursPerPerson?: unknown;
+        hourlyRate?: unknown;
+        automationPct?: unknown;
+        planId?: unknown;
+      };
+
+      const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
+      if (
+        !rawEmail ||
+        rawEmail.length < 5 ||
+        rawEmail.length > 200 ||
+        /[\r\n]/.test(rawEmail) ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
+      ) {
+        res.status(400).json({ error: 'Enter a valid business email address.' });
+        return;
+      }
+
+      if (isDisposableEmail(rawEmail)) {
+        res.status(400).json({ error: DISPOSABLE_EMAIL_ERROR_MESSAGE });
+        return;
+      }
+
+      const planId =
+        typeof body.planId === 'string' && Object.prototype.hasOwnProperty.call(ROI_PLAN_OPTIONS, body.planId)
+          ? body.planId
+          : 'saas-starter';
+      const selectedPlan = ROI_PLAN_OPTIONS[planId];
+
+      const clampInt = (val: unknown, min: number, max: number, fallback: number): number => {
+        const num = Number(val);
+        if (!Number.isFinite(num)) return fallback;
+        return Math.min(max, Math.max(min, Math.round(num)));
+      };
+
+      const teamSize = clampInt(body.teamSize, 1, 50, 4);
+      const weeklyHoursPerPerson = clampInt(body.weeklyHoursPerPerson, 2, 40, 14);
+      const hourlyRate = clampInt(body.hourlyRate, 10, 120, 28);
+      const automationPct = clampInt(body.automationPct, 50, 90, 80);
+      const presetLabel =
+        typeof body.presetLabel === 'string' && body.presetLabel.trim()
+          ? body.presetLabel.trim().replace(/[\r\n]+/g, ' ').slice(0, 80)
+          : 'AI Automation Workflow';
+
+      const manualMonthlyHours = Math.round(teamSize * weeklyHoursPerPerson * 4.33);
+      const manualMonthlyCost = Math.round(manualMonthlyHours * hourlyRate);
+      const hoursSavedMonthly = Math.round(manualMonthlyHours * (automationPct / 100));
+      const hoursSavedYearly = hoursSavedMonthly * 12;
+      const grossMonthlySavings = Math.round(hoursSavedMonthly * hourlyRate);
+      const netMonthlySavings = grossMonthlySavings - selectedPlan.monthlyCost;
+      const annualNetSavings = netMonthlySavings * 12;
+      const fteReclaimed = Number((hoursSavedMonthly / 160).toFixed(1));
+      const roiPercent =
+        selectedPlan.monthlyCost > 0
+          ? Math.round(((grossMonthlySavings - selectedPlan.monthlyCost) / selectedPlan.monthlyCost) * 100)
+          : 0;
+      const paybackDays =
+        grossMonthlySavings > 0
+          ? Math.max(1, Math.round((selectedPlan.monthlyCost / grossMonthlySavings) * 30))
+          : 0;
+      const postAutomationMonthlyCost = Math.max(
+        0,
+        manualMonthlyCost - grossMonthlySavings + selectedPlan.monthlyCost,
+      );
+
+      const subject = `Your GrowBizAI ROI Breakdown: ${formatSignedUsdServer(netMonthlySavings)}/mo Net Savings (${presetLabel})`;
+
+      const textReport = [
+        'GrowBizAI — AI Automation ROI Breakdown',
+        '=======================================',
+        `Workflow Focus: ${presetLabel}`,
+        `Deployment Tier: ${selectedPlan.label}`,
+        '',
+        'Projected Savings',
+        `- Net Monthly Savings: ${formatSignedUsdServer(netMonthlySavings)}/mo`,
+        `- Net Annual Savings: ${formatSignedUsdServer(annualNetSavings)}/yr`,
+        `- Estimated ROI: ${roiPercent > 0 ? `${roiPercent.toLocaleString('en-US')}%` : 'Custom Scope'}`,
+        `- Hours Reclaimed: ${hoursSavedMonthly.toLocaleString('en-US')} hrs/mo (${hoursSavedYearly.toLocaleString('en-US')} hrs/yr · ${fteReclaimed.toFixed(1)} FTE)`,
+        `- Gross Labor Saved: $${grossMonthlySavings.toLocaleString('en-US')}/mo`,
+        `- Payback Period: ${paybackDays} ${paybackDays === 1 ? 'day' : 'days'}`,
+        '',
+        'Cost Comparison',
+        `- Current Monthly Manual Cost: $${manualMonthlyCost.toLocaleString('en-US')}/mo (${manualMonthlyHours.toLocaleString('en-US')} hrs)`,
+        `- Projected Cost With GrowBizAI: $${postAutomationMonthlyCost.toLocaleString('en-US')}/mo`,
+        '',
+        'Assumptions Used',
+        `- Team Members: ${teamSize}`,
+        `- Manual Work / Week per Person: ${weeklyHoursPerPerson} hrs`,
+        `- Fully Loaded Hourly Rate: $${hourlyRate}/hr`,
+        `- AI Automation Coverage: ${automationPct}%`,
+        '',
+        'Ready to implement this workflow? Reply to growbizaiautomation@gmail.com to book your architecture audit.',
+      ].join('\n');
+
+      const htmlReport = `
+        <div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;background:#060B19;color:#E2E8F0;padding:28px;border-radius:12px;border:1px solid #1E293B;">
+          <p style="margin:0 0 8px;font-size:12px;color:#10B981;font-weight:600;">GrowBizAI ROI Projection</p>
+          <h1 style="margin:0 0 12px;font-size:24px;color:#FFFFFF;">${escapeHtmlText(formatSignedUsdServer(netMonthlySavings))}/mo Projected Net Savings</h1>
+          <p style="margin:0 0 20px;font-size:14px;color:#94A3B8;">
+            Workflow: <strong style="color:#FFFFFF;">${escapeHtmlText(presetLabel)}</strong> &middot;
+            Tier: <strong style="color:#FBBF24;">${escapeHtmlText(selectedPlan.label)}</strong>
+          </p>
+          <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
+            <tr>
+              <td style="padding:10px 0;border-bottom:1px solid #1E293B;color:#94A3B8;font-size:13px;">Net Annual Savings</td>
+              <td style="padding:10px 0;border-bottom:1px solid #1E293B;color:#FFFFFF;font-weight:700;text-align:right;font-size:14px;">${escapeHtmlText(formatSignedUsdServer(annualNetSavings))}/yr</td>
+            </tr>
+            <tr>
+              <td style="padding:10px 0;border-bottom:1px solid #1E293B;color:#94A3B8;font-size:13px;">Hours Reclaimed</td>
+              <td style="padding:10px 0;border-bottom:1px solid #1E293B;color:#FFFFFF;font-weight:700;text-align:right;font-size:14px;">${hoursSavedMonthly.toLocaleString('en-US')} hrs/mo (${fteReclaimed.toFixed(1)} FTE)</td>
+            </tr>
+            <tr>
+              <td style="padding:10px 0;border-bottom:1px solid #1E293B;color:#94A3B8;font-size:13px;">Gross Labor Saved</td>
+              <td style="padding:10px 0;border-bottom:1px solid #1E293B;color:#FFFFFF;font-weight:700;text-align:right;font-size:14px;">$${grossMonthlySavings.toLocaleString('en-US')}/mo</td>
+            </tr>
+            <tr>
+              <td style="padding:10px 0;border-bottom:1px solid #1E293B;color:#94A3B8;font-size:13px;">Estimated Payback Period</td>
+              <td style="padding:10px 0;border-bottom:1px solid #1E293B;color:#10B981;font-weight:700;text-align:right;font-size:14px;">${paybackDays} ${paybackDays === 1 ? 'day' : 'days'}</td>
+            </tr>
+            <tr>
+              <td style="padding:10px 0;color:#94A3B8;font-size:13px;">Monthly Cost After GrowBizAI</td>
+              <td style="padding:10px 0;color:#10B981;font-weight:700;text-align:right;font-size:14px;">$${postAutomationMonthlyCost.toLocaleString('en-US')}/mo (vs $${manualMonthlyCost.toLocaleString('en-US')}/mo)</td>
+            </tr>
+          </table>
+          <p style="margin:0;font-size:12px;color:#94A3B8;">
+            Assumptions: ${teamSize} team members, ${weeklyHoursPerPerson} hrs/wk per person, $${hourlyRate}/hr, ${automationPct}% automation coverage.
+          </p>
+        </div>
+      `.trim();
+
+      const resendApiKey = (process.env.RESEND_API_KEY ?? '').trim();
+      const resendFrom = (process.env.RESEND_FROM_EMAIL ?? '').trim() || 'GrowBizAI <onboarding@resend.dev>';
+      const webhookUrl = (process.env.ROI_EMAIL_WEBHOOK_URL ?? '').trim();
+
+      if (resendApiKey) {
+        try {
+          const emailRes = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${resendApiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from: resendFrom,
+              to: [rawEmail],
+              subject,
+              text: textReport,
+              html: htmlReport,
+            }),
+          });
+          if (!emailRes.ok) {
+            const errPayload = await emailRes.text().catch(() => '');
+            res.status(502).json({
+              error: errPayload || 'Email provider could not deliver the ROI breakdown.',
+            });
+            return;
+          }
+          res.json({
+            delivered: true,
+            provider: 'resend',
+            email: rawEmail,
+            subject,
+            textReport,
+          });
+          return;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Email delivery request failed.';
+          res.status(502).json({ error: message });
+          return;
+        }
+      }
+
+      if (webhookUrl) {
+        if (!isSafeHttpsWebhookUrl(webhookUrl)) {
+          res.status(500).json({ error: 'Server email webhook URL is invalid.' });
+          return;
+        }
+        try {
+          const hookRes = await fetch(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              to: rawEmail,
+              subject,
+              text: textReport,
+              html: htmlReport,
+              breakdown: {
+                presetLabel,
+                planLabel: selectedPlan.label,
+                teamSize,
+                weeklyHoursPerPerson,
+                hourlyRate,
+                automationPct,
+                manualMonthlyHours,
+                manualMonthlyCost,
+                hoursSavedMonthly,
+                hoursSavedYearly,
+                grossMonthlySavings,
+                netMonthlySavings,
+                annualNetSavings,
+                fteReclaimed,
+                roiPercent,
+                paybackDays,
+                postAutomationMonthlyCost,
+              },
+            }),
+          });
+          if (!hookRes.ok) {
+            res.status(502).json({ error: 'Configured email relay returned an error.' });
+            return;
+          }
+          res.json({
+            delivered: true,
+            provider: 'webhook',
+            email: rawEmail,
+            subject,
+            textReport,
+          });
+          return;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Email relay request failed.';
+          res.status(502).json({ error: message });
+          return;
+        }
+      }
+
+      res.json({
+        delivered: false,
+        reason: 'mail_provider_not_configured',
+        email: rawEmail,
+        subject,
+        textReport,
+      });
+    },
+  );
+
+  const crmRateBucket = new Map<string, { count: number; resetAt: number }>();
+
+  function checkCrmRateLimit(ipKey: string): boolean {
+    const now = Date.now();
+    if (crmRateBucket.size > 2000) {
+      for (const [k, entry] of crmRateBucket.entries()) {
+        if (entry.resetAt <= now) crmRateBucket.delete(k);
+      }
+    }
+    const existing = crmRateBucket.get(ipKey);
+    if (!existing || existing.resetAt <= now) {
+      crmRateBucket.set(ipKey, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (existing.count >= 30) {
+      return false;
+    }
+    existing.count += 1;
+    return true;
+  }
+
+  function isSafeSalesforceInstanceUrl(rawUrl: string): boolean {
+    if (!isSafeHttpsWebhookUrl(rawUrl)) return false;
+    try {
+      const host = new URL(rawUrl.trim()).hostname.toLowerCase();
+      return (
+        host.endsWith('.salesforce.com') ||
+        host.endsWith('.force.com') ||
+        host.endsWith('.salesforce-setup.com')
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function splitContactName(fullName: string, email: string): { firstName: string; lastName: string } {
+    const cleaned = fullName.replace(/[\r\n]+/g, ' ').trim();
+    if (!cleaned) {
+      const local = email.split('@')[0]?.replace(/[._+-]+/g, ' ').trim() || 'Lead';
+      return { firstName: '', lastName: local.slice(0, 80) };
+    }
+    const parts = cleaned.split(/\s+/);
+    if (parts.length === 1) {
+      return { firstName: '', lastName: parts[0].slice(0, 80) };
+    }
+    const firstName = parts[0].slice(0, 40);
+    const lastName = parts.slice(1).join(' ').slice(0, 80);
+    return { firstName, lastName };
+  }
+
+  app.get('/api/crm/status', (_req: Request, res: Response) => {
+    const hubspotToken = (process.env.HUBSPOT_ACCESS_TOKEN ?? '').trim();
+    const sfToken = (process.env.SALESFORCE_ACCESS_TOKEN ?? '').trim();
+    const sfInstance = (process.env.SALESFORCE_INSTANCE_URL ?? '').trim();
+    const sfWebhook = (process.env.SALESFORCE_WEBHOOK_URL ?? '').trim();
+
+    const sfRestReady = Boolean(sfToken && sfInstance && isSafeSalesforceInstanceUrl(sfInstance));
+    const sfWebhookReady = Boolean(sfWebhook && isSafeHttpsWebhookUrl(sfWebhook));
+
+    res.json({
+      hubspot: {
+        configured: Boolean(hubspotToken),
+        mode: hubspotToken ? 'rest' : 'unconfigured',
+      },
+      salesforce: {
+        configured: sfRestReady || sfWebhookReady,
+        mode: sfRestReady ? 'rest' : sfWebhookReady ? 'webhook' : 'unconfigured',
+      },
+    });
+  });
+
+  app.post(
+    '/api/crm/sync',
+    express.json({ limit: '64kb' }),
+    async (req: Request, res: Response) => {
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      if (!checkCrmRateLimit(clientIp)) {
+        res.status(429).json({ error: 'Too many CRM sync requests. Please wait a minute and retry.' });
+        return;
+      }
+
+      const body = (req.body ?? {}) as {
+        source?: unknown;
+        targets?: unknown;
+        contact?: {
+          email?: unknown;
+          name?: unknown;
+          company?: unknown;
+          serviceInterest?: unknown;
+          budgetRange?: unknown;
+          message?: unknown;
+        };
+        roiSummary?: {
+          presetLabel?: unknown;
+          teamSize?: unknown;
+          weeklyHoursPerPerson?: unknown;
+          hourlyRate?: unknown;
+          automationPct?: unknown;
+          planId?: unknown;
+        };
+      };
+
+      const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+      const targets = Array.from(
+        new Set(
+          rawTargets.filter(
+            (t): t is 'hubspot' | 'salesforce' => t === 'hubspot' || t === 'salesforce',
+          ),
+        ),
+      );
+      if (targets.length === 0) {
+        res.status(400).json({ error: 'Select at least one CRM target (HubSpot or Salesforce).' });
+        return;
+      }
+
+      const contact = body.contact ?? {};
+      const email = typeof contact.email === 'string' ? contact.email.trim() : '';
+      if (
+        !email ||
+        email.length < 5 ||
+        email.length > 200 ||
+        /[\r\n]/.test(email) ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      ) {
+        res.status(400).json({ error: 'Enter a valid business email address before syncing to CRM.' });
+        return;
+      }
+      if (isDisposableEmail(email)) {
+        res.status(400).json({ error: DISPOSABLE_EMAIL_ERROR_MESSAGE });
+        return;
+      }
+
+      const cleanStr = (val: unknown, maxLen: number, fallback = ''): string => {
+        if (typeof val !== 'string') return fallback;
+        return val.replace(/[\r\n]+/g, ' ').trim().slice(0, maxLen) || fallback;
+      };
+
+      const rawName = cleanStr(contact.name, 120);
+      const { firstName, lastName } = splitContactName(rawName, email);
+      const emailDomain = email.split('@')[1] ?? '';
+      const company = cleanStr(contact.company, 140) || emailDomain || 'GrowBizAI Prospect';
+      const serviceInterest = cleanStr(contact.serviceInterest, 100, 'AI Automation');
+      const budgetRange = cleanStr(contact.budgetRange, 80, 'Custom Scope');
+      const message = cleanStr(contact.message, 2000);
+      const source =
+        body.source === 'consultation' || body.source === 'admin_sync'
+          ? body.source
+          : 'roi_calculator';
+
+      let computedRoi: {
+        presetLabel: string;
+        planLabel: string;
+        teamSize: number;
+        weeklyHoursPerPerson: number;
+        hourlyRate: number;
+        automationPct: number;
+        manualMonthlyCost: number;
+        hoursSavedMonthly: number;
+        grossMonthlySavings: number;
+        netMonthlySavings: number;
+        annualNetSavings: number;
+        paybackDays: number;
+        roiPercent: number;
+      } | null = null;
+
+      if (body.roiSummary && typeof body.roiSummary === 'object') {
+        const clampInt = (val: unknown, min: number, max: number, fallback: number): number => {
+          const num = Number(val);
+          if (!Number.isFinite(num)) return fallback;
+          return Math.min(max, Math.max(min, Math.round(num)));
+        };
+        const planId =
+          typeof body.roiSummary.planId === 'string' &&
+          Object.prototype.hasOwnProperty.call(ROI_PLAN_OPTIONS, body.roiSummary.planId)
+            ? body.roiSummary.planId
+            : 'saas-starter';
+        const selectedPlan = ROI_PLAN_OPTIONS[planId];
+        const teamSize = clampInt(body.roiSummary.teamSize, 1, 50, 4);
+        const weeklyHoursPerPerson = clampInt(body.roiSummary.weeklyHoursPerPerson, 2, 40, 14);
+        const hourlyRate = clampInt(body.roiSummary.hourlyRate, 10, 120, 28);
+        const automationPct = clampInt(body.roiSummary.automationPct, 50, 90, 80);
+        const presetLabel = cleanStr(body.roiSummary.presetLabel, 80, 'AI Automation Workflow');
+
+        const manualMonthlyHours = Math.round(teamSize * weeklyHoursPerPerson * 4.33);
+        const manualMonthlyCost = Math.round(manualMonthlyHours * hourlyRate);
+        const hoursSavedMonthly = Math.round(manualMonthlyHours * (automationPct / 100));
+        const grossMonthlySavings = Math.round(hoursSavedMonthly * hourlyRate);
+        const netMonthlySavings = grossMonthlySavings - selectedPlan.monthlyCost;
+        const annualNetSavings = netMonthlySavings * 12;
+        const paybackDays =
+          grossMonthlySavings > 0
+            ? Math.max(1, Math.round((selectedPlan.monthlyCost / grossMonthlySavings) * 30))
+            : 0;
+        const roiPercent =
+          selectedPlan.monthlyCost > 0
+            ? Math.round(
+                ((grossMonthlySavings - selectedPlan.monthlyCost) / selectedPlan.monthlyCost) * 100,
+              )
+            : 0;
+
+        computedRoi = {
+          presetLabel,
+          planLabel: selectedPlan.label,
+          teamSize,
+          weeklyHoursPerPerson,
+          hourlyRate,
+          automationPct,
+          manualMonthlyCost,
+          hoursSavedMonthly,
+          grossMonthlySavings,
+          netMonthlySavings,
+          annualNetSavings,
+          paybackDays,
+          roiPercent,
+        };
+      }
+
+      const roiLines = computedRoi
+        ? [
+            `Workflow: ${computedRoi.presetLabel}`,
+            `Recommended Plan: ${computedRoi.planLabel}`,
+            `Projected Net Savings: ${formatSignedUsdServer(computedRoi.netMonthlySavings)}/mo (${formatSignedUsdServer(computedRoi.annualNetSavings)}/yr)`,
+            `Hours Reclaimed: ${computedRoi.hoursSavedMonthly} hrs/mo · Payback: ${computedRoi.paybackDays} days · Est. ROI: ${computedRoi.roiPercent}%`,
+            `Inputs: ${computedRoi.teamSize} staff × ${computedRoi.weeklyHoursPerPerson} hrs/wk @ $${computedRoi.hourlyRate}/hr (${computedRoi.automationPct}% automation)`,
+          ]
+        : [];
+
+      const combinedDescription = [
+        `Source: GrowBizAI (${source.replace(/_/g, ' ')})`,
+        `Interest: ${serviceInterest} · Budget/Tier: ${budgetRange}`,
+        ...roiLines,
+        ...(message ? [`Notes: ${message}`] : []),
+      ].join('\n');
+
+      const hubspotContactProperties = {
+        email,
+        firstname: firstName || lastName,
+        lastname: firstName ? lastName : '',
+        company,
+        jobtitle: serviceInterest,
+        hs_lead_status: 'NEW',
+      };
+
+      const salesforceLeadFields = {
+        Email: email,
+        FirstName: firstName,
+        LastName: lastName,
+        Company: company,
+        LeadSource:
+          source === 'roi_calculator' ? 'GrowBizAI ROI Calculator' : 'GrowBizAI Consultation',
+        Status: 'Open - Not Contacted',
+        Title: serviceInterest,
+        Description: combinedDescription.slice(0, 32000),
+      };
+
+      type CrmTargetOutcome = {
+        status: 'synced' | 'not_configured' | 'error';
+        recordId?: string;
+        message: string;
+      };
+
+      const results: Partial<Record<'hubspot' | 'salesforce', CrmTargetOutcome>> = {};
+
+      await Promise.all(
+        targets.map(async (target) => {
+          if (target === 'hubspot') {
+            const token = (process.env.HUBSPOT_ACCESS_TOKEN ?? '').trim();
+            if (!token) {
+              results.hubspot = {
+                status: 'not_configured',
+                message: 'Set HUBSPOT_ACCESS_TOKEN in server Secrets to push contacts directly to HubSpot.',
+              };
+              return;
+            }
+
+            try {
+              const createRes = await fetch('https://api.hubapi.com/crm/v3/objects/contacts', {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ properties: hubspotContactProperties }),
+              });
+
+              let contactId: string | undefined;
+              if (createRes.status === 409) {
+                const patchRes = await fetch(
+                  `https://api.hubapi.com/crm/v3/objects/contacts/${encodeURIComponent(email)}?idProperty=email`,
+                  {
+                    method: 'PATCH',
+                    headers: {
+                      Authorization: `Bearer ${token}`,
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ properties: hubspotContactProperties }),
+                  },
+                );
+                if (!patchRes.ok) {
+                  results.hubspot = {
+                    status: 'error',
+                    message: `HubSpot update returned HTTP ${patchRes.status}.`,
+                  };
+                  return;
+                }
+                const patched = (await patchRes.json().catch(() => ({}))) as { id?: string };
+                contactId = patched.id;
+              } else if (!createRes.ok) {
+                results.hubspot = {
+                  status: 'error',
+                  message: `HubSpot API returned HTTP ${createRes.status}.`,
+                };
+                return;
+              } else {
+                const created = (await createRes.json().catch(() => ({}))) as { id?: string };
+                contactId = created.id;
+              }
+
+              if (contactId) {
+                await fetch('https://api.hubapi.com/crm/v3/objects/notes', {
+                  method: 'POST',
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    properties: {
+                      hs_timestamp: new Date().toISOString(),
+                      hs_note_body: combinedDescription,
+                    },
+                    associations: [
+                      {
+                        to: { id: contactId },
+                        types: [
+                          {
+                            associationCategory: 'HUBSPOT_DEFINED',
+                            associationTypeId: 202,
+                          },
+                        ],
+                      },
+                    ],
+                  }),
+                }).catch(() => undefined);
+              }
+
+              results.hubspot = {
+                status: 'synced',
+                ...(contactId ? { recordId: contactId } : {}),
+                message: contactId
+                  ? `Synced contact & ROI breakdown to HubSpot (ID: ${contactId}).`
+                  : 'Synced contact & ROI breakdown to HubSpot.',
+              };
+            } catch (err) {
+              results.hubspot = {
+                status: 'error',
+                message: err instanceof Error ? err.message : 'HubSpot request failed.',
+              };
+            }
+          }
+
+          if (target === 'salesforce') {
+            const sfToken = (process.env.SALESFORCE_ACCESS_TOKEN ?? '').trim();
+            const sfInstance = (process.env.SALESFORCE_INSTANCE_URL ?? '').trim().replace(/\/+$/, '');
+            const sfWebhook = (process.env.SALESFORCE_WEBHOOK_URL ?? '').trim();
+
+            if (sfToken && sfInstance) {
+              if (!isSafeSalesforceInstanceUrl(sfInstance)) {
+                results.salesforce = {
+                  status: 'error',
+                  message: 'Configured SALESFORCE_INSTANCE_URL is not a valid HTTPS Salesforce domain.',
+                };
+                return;
+              }
+              try {
+                const sfRes = await fetch(
+                  `${sfInstance}/services/data/v61.0/sobjects/Lead/`,
+                  {
+                    method: 'POST',
+                    headers: {
+                      Authorization: `Bearer ${sfToken}`,
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(salesforceLeadFields),
+                  },
+                );
+                const sfData = (await sfRes.json().catch(() => ({}))) as {
+                  id?: string;
+                  success?: boolean;
+                  message?: string;
+                };
+                if (!sfRes.ok) {
+                  results.salesforce = {
+                    status: 'error',
+                    message: sfData.message || `Salesforce API returned HTTP ${sfRes.status}.`,
+                  };
+                  return;
+                }
+                results.salesforce = {
+                  status: 'synced',
+                  ...(sfData.id ? { recordId: sfData.id } : {}),
+                  message: sfData.id
+                    ? `Created Salesforce Lead (ID: ${sfData.id}).`
+                    : 'Synced lead & ROI breakdown to Salesforce.',
+                };
+              } catch (err) {
+                results.salesforce = {
+                  status: 'error',
+                  message: err instanceof Error ? err.message : 'Salesforce request failed.',
+                };
+              }
+              return;
+            }
+
+            if (sfWebhook) {
+              if (!isSafeHttpsWebhookUrl(sfWebhook)) {
+                results.salesforce = {
+                  status: 'error',
+                  message: 'Configured SALESFORCE_WEBHOOK_URL must use a public HTTPS endpoint.',
+                };
+                return;
+              }
+              try {
+                const hookRes = await fetch(sfWebhook, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    crm: 'salesforce',
+                    source,
+                    lead: salesforceLeadFields,
+                    roiSummary: computedRoi,
+                  }),
+                });
+                if (!hookRes.ok) {
+                  results.salesforce = {
+                    status: 'error',
+                    message: `Salesforce webhook returned HTTP ${hookRes.status}.`,
+                  };
+                  return;
+                }
+                results.salesforce = {
+                  status: 'synced',
+                  message: 'Dispatched lead & ROI breakdown to Salesforce webhook.',
+                };
+              } catch (err) {
+                results.salesforce = {
+                  status: 'error',
+                  message: err instanceof Error ? err.message : 'Salesforce webhook request failed.',
+                };
+              }
+              return;
+            }
+
+            results.salesforce = {
+              status: 'not_configured',
+              message:
+                'Set SALESFORCE_INSTANCE_URL + SALESFORCE_ACCESS_TOKEN (or SALESFORCE_WEBHOOK_URL) in Secrets to push leads directly.',
+            };
+          }
+        }),
+      );
+
+      res.json({
+        syncedAt: new Date().toISOString(),
+        results,
+        crmPayloads: {
+          hubspot: hubspotContactProperties,
+          salesforce: salesforceLeadFields,
+        },
+      });
+    },
+  );
+
   const httpServer = http.createServer(app);
+  const liveTranslateWss = new WebSocketServer({ noServer: true });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    let pathname = '';
+    try {
+      pathname = new URL(request.url ?? '', 'http://localhost').pathname;
+    } catch {
+      return;
+    }
+    if (pathname !== '/api/live-translate/ws') {
+      return;
+    }
+
+    liveTranslateWss.handleUpgrade(request, socket, head, (ws) => {
+      liveTranslateWss.emit('connection', ws, request);
+    });
+  });
+
+  liveTranslateWss.on('connection', async (clientWs, request) => {
+    if (!liveAi) {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify({ error: 'Server AI configuration is unavailable.' }));
+      }
+      clientWs.close();
+      return;
+    }
+
+    let targetLanguageCode = 'es';
+    let presetVoiceName = '';
+    let echoTargetLanguage = false;
+
+    try {
+      const reqUrl = new URL(request.url ?? '', 'http://localhost');
+      const rawLang = (reqUrl.searchParams.get('targetLanguageCode') ?? 'es').trim();
+      if (/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(rawLang)) {
+        targetLanguageCode = rawLang;
+      }
+      const rawVoice = (reqUrl.searchParams.get('voiceName') ?? '').trim();
+      if (
+        rawVoice &&
+        rawVoice !== 'auto' &&
+        !rawVoice.startsWith('voice_') &&
+        !rawVoice.startsWith('voicekey_') &&
+        /^[a-zA-Z0-9_\- ]{1,64}$/.test(rawVoice)
+      ) {
+        presetVoiceName = rawVoice;
+      }
+      echoTargetLanguage = reqUrl.searchParams.get('echoTargetLanguage') === 'true';
+    } catch {
+      // Keep validated defaults
+    }
+
+    let session: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
+    let closedByClient = false;
+
+    clientWs.on('close', () => {
+      closedByClient = true;
+      if (session) {
+        try {
+          session.close();
+        } catch {
+          // ignore close errors
+        }
+        session = null;
+      }
+    });
+
+    clientWs.on('error', () => {
+      closedByClient = true;
+      if (session) {
+        try {
+          session.close();
+        } catch {
+          // ignore close errors
+        }
+        session = null;
+      }
+    });
+
+    clientWs.on('message', (rawData) => {
+      if (!session || closedByClient) return;
+      try {
+        const parsed = JSON.parse(rawData.toString()) as { audio?: string };
+        if (typeof parsed.audio === 'string' && parsed.audio.length > 0) {
+          session.sendRealtimeInput({
+            audio: { data: parsed.audio, mimeType: 'audio/pcm;rate=16000' },
+          });
+        }
+      } catch {
+        // ignore malformed frames
+      }
+    });
+
+    try {
+      session = await liveAi.live.connect({
+        model: 'gemini-4-live-translate',
+        config: {
+          responseModalities: [Modality.AUDIO],
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          translationConfig: {
+            targetLanguageCode,
+            echoTargetLanguage,
+          },
+          ...(presetVoiceName
+            ? {
+                speechConfig: {
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName: presetVoiceName } },
+                },
+              }
+            : {}),
+        },
+        callbacks: {
+          onopen: () => {
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(
+                JSON.stringify({
+                  type: 'ready',
+                  targetLanguageCode,
+                  voiceName: presetVoiceName || 'auto',
+                }),
+              );
+            }
+          },
+          onmessage: (message: LiveServerMessage) => {
+            if (clientWs.readyState !== WebSocket.OPEN) return;
+            const content = message.serverContent;
+            if (content?.inputTranscription?.text) {
+              clientWs.send(
+                JSON.stringify({ inputTranscript: content.inputTranscription.text }),
+              );
+            }
+            if (content?.outputTranscription?.text) {
+              clientWs.send(
+                JSON.stringify({ outputTranscript: content.outputTranscription.text }),
+              );
+            }
+            for (const part of content?.modelTurn?.parts ?? []) {
+              if (part.inlineData?.data) {
+                clientWs.send(JSON.stringify({ audio: part.inlineData.data }));
+              }
+            }
+            if (content?.interrupted) {
+              clientWs.send(JSON.stringify({ interrupted: true }));
+            }
+            if (content?.turnComplete) {
+              clientWs.send(JSON.stringify({ turnComplete: true }));
+            }
+          },
+          onerror: (err: unknown) => {
+            const msg = err instanceof Error ? err.message : 'Live translation error occurred.';
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(JSON.stringify({ error: msg }));
+            }
+          },
+          onclose: (event: { reason?: string }) => {
+            if (!closedByClient && clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(
+                JSON.stringify({
+                  type: 'closed',
+                  reason: event?.reason || 'Live translation session closed.',
+                }),
+              );
+              clientWs.close();
+            }
+          },
+        },
+      });
+
+      if (closedByClient) {
+        try {
+          session.close();
+        } catch {
+          // ignore
+        }
+        session = null;
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unable to connect to Gemini Live Translate.';
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify({ error: message }));
+        clientWs.close();
+      }
+    }
+  });
 
   if (!isProd) {
     const { createServer } = await import('vite');
