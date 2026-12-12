@@ -1,0 +1,701 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Deny all access unless explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 200 &&
+        email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isDisposableEmail(email) {
+      return email is string &&
+        email.lower().matches('^[^\\s@]+@(.+\\.)?(mailinator\\.com|tempmail\\.com|10minutemail\\.com|guerrillamail\\.com|yopmail\\.com|throwawaymail\\.com|trashmail\\.com|fakeinbox\\.com|getnada\\.com|dispostable\\.com|temp-mail\\.org|guerrillamailblock\\.com|sharklasers\\.com|maildrop\\.cc|mintemail\\.com|mohmal\\.com|emailondeck\\.com|burnermail\\.io|mailnesia\\.com|mytemp\\.email|tempmailo\\.com|inboxkitten\\.com|discard\\.email|33mail\\.com|spamgourmet\\.com|getairmail\\.com|trash-mail\\.com|tempail\\.com|mailcatch\\.com|wegwerfemail\\.de|moakt\\.com|anonbox\\.net)$');
+    }
+
+    function isValidStringItem(item, maxLen) {
+      return item is string && item.size() >= 1 && item.size() <= maxLen;
+    }
+
+    function isValidHighlightsList(items) {
+      return items is list &&
+        items.size() >= 1 &&
+        items.size() <= 8 &&
+        isValidStringItem(items[0], 120) &&
+        (items.size() < 2 || isValidStringItem(items[1], 120)) &&
+        (items.size() < 3 || isValidStringItem(items[2], 120)) &&
+        (items.size() < 4 || isValidStringItem(items[3], 120)) &&
+        (items.size() < 5 || isValidStringItem(items[4], 120)) &&
+        (items.size() < 6 || isValidStringItem(items[5], 120)) &&
+        (items.size() < 7 || isValidStringItem(items[6], 120)) &&
+        (items.size() < 8 || isValidStringItem(items[7], 120));
+    }
+
+    function isValidFeaturesList(items) {
+      return items is list &&
+        items.size() >= 1 &&
+        items.size() <= 15 &&
+        isValidStringItem(items[0], 160) &&
+        (items.size() < 2 || isValidStringItem(items[1], 160)) &&
+        (items.size() < 3 || isValidStringItem(items[2], 160)) &&
+        (items.size() < 4 || isValidStringItem(items[3], 160)) &&
+        (items.size() < 5 || isValidStringItem(items[4], 160)) &&
+        (items.size() < 6 || isValidStringItem(items[5], 160)) &&
+        (items.size() < 7 || isValidStringItem(items[6], 160)) &&
+        (items.size() < 8 || isValidStringItem(items[7], 160)) &&
+        (items.size() < 9 || isValidStringItem(items[8], 160)) &&
+        (items.size() < 10 || isValidStringItem(items[9], 160)) &&
+        (items.size() < 11 || isValidStringItem(items[10], 160)) &&
+        (items.size() < 12 || isValidStringItem(items[11], 160)) &&
+        (items.size() < 13 || isValidStringItem(items[12], 160)) &&
+        (items.size() < 14 || isValidStringItem(items[13], 160)) &&
+        (items.size() < 15 || isValidStringItem(items[14], 160));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'niloyparves69@gmail.com' ||
+        (request.auth.token.email is string && request.auth.token.email.lower() == 'niloyparves69@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedAt']) &&
+        isValidId(data.uid) &&
+        isValidEmail(data.email) &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'normalizedEmail', 'displayName', 'role', 'company', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidEmail(data.email) &&
+        (!('normalizedEmail' in data) || isValidEmail(data.normalizedEmail)) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['CLIENT', 'ADMIN'] &&
+        (!('company' in data) || (data.company is string && data.company.size() <= 140)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'name', 'slug', 'category', 'tagline', 'description',
+          'demoUrl', 'appUrl', 'imageUrl', 'startingPrice', 'status',
+          'highlights', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'slug', 'category', 'tagline', 'description',
+          'demoUrl', 'appUrl', 'imageUrl', 'startingPrice', 'status',
+          'highlights', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 120 && data.slug.matches('^[a-z0-9\\-]+$') &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
+        data.tagline is string && data.tagline.size() >= 4 && data.tagline.size() <= 180 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 1500 &&
+        data.demoUrl is string && data.demoUrl.size() >= 1 && data.demoUrl.size() <= 300 &&
+        data.appUrl is string && data.appUrl.size() >= 1 && data.appUrl.size() <= 300 &&
+        data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 400 &&
+        data.startingPrice is number && data.startingPrice >= 0 && data.startingPrice <= 1000000 &&
+        data.status in ['LIVE', 'COMING_SOON'] &&
+        isValidHighlightsList(data.highlights) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlan(data) {
+      return data.keys().hasAll([
+          'name', 'audience', 'category', 'monthlyPrice', 'yearlyPrice',
+          'trialDays', 'isPopular', 'features', 'sortOrder', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'audience', 'category', 'monthlyPrice', 'yearlyPrice',
+          'trialDays', 'isPopular', 'features', 'sortOrder', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.audience is string && data.audience.size() >= 2 && data.audience.size() <= 140 &&
+        data.category in ['SAAS', 'AGENCY'] &&
+        data.monthlyPrice is number && data.monthlyPrice >= 0 && data.monthlyPrice <= 1000000 &&
+        data.yearlyPrice is number && data.yearlyPrice >= 0 && data.yearlyPrice <= 1000000 &&
+        data.trialDays is number && data.trialDays >= 0 && data.trialDays <= 90 &&
+        data.isPopular is bool &&
+        isValidFeaturesList(data.features) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubscription(data) {
+      return data.keys().hasAll([
+          'userId', 'userEmail', 'userName', 'productId', 'productName',
+          'appUrl', 'planId', 'planName', 'billingCycle', 'amountUsd',
+          'status', 'validUntil', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userEmail', 'normalizedEmail', 'userName', 'companyName', 'productId', 'productName',
+          'appUrl', 'planId', 'planName', 'billingCycle', 'amountUsd',
+          'status', 'paymentMethod', 'recipientAccount', 'senderAccount',
+          'airtmRecipientEmail', 'clientAirtmEmail', 'airtmTransactionId',
+          'trialStartDate', 'trialEndDate', 'validUntil', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isValidEmail(data.userEmail) &&
+        (!('normalizedEmail' in data) || isValidEmail(data.normalizedEmail)) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 140)) &&
+        isValidId(data.productId) &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 120 &&
+        data.appUrl is string && data.appUrl.size() >= 1 && data.appUrl.size() <= 300 &&
+        isValidId(data.planId) &&
+        data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 100 &&
+        data.billingCycle in ['MONTHLY', 'YEARLY'] &&
+        data.amountUsd is number && data.amountUsd >= 0 && data.amountUsd <= 1000000 &&
+        data.status in ['PENDING', 'TRIAL', 'TRIAL_ACTIVE', 'ACTIVE', 'EXPIRED', 'CANCELLED'] &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['AIRTM', 'BKASH', 'NAGAD', 'FREE_TRIAL']) &&
+        (!('recipientAccount' in data) || (data.recipientAccount is string && data.recipientAccount.size() >= 5 && data.recipientAccount.size() <= 200)) &&
+        (!('senderAccount' in data) || (data.senderAccount is string && data.senderAccount.size() >= 5 && data.senderAccount.size() <= 200)) &&
+        (!('airtmRecipientEmail' in data) || isValidEmail(data.airtmRecipientEmail)) &&
+        (!('clientAirtmEmail' in data) || isValidEmail(data.clientAirtmEmail)) &&
+        (!('airtmTransactionId' in data) || (data.airtmTransactionId is string && data.airtmTransactionId.size() <= 120)) &&
+        (!('trialStartDate' in data) || data.trialStartDate is timestamp) &&
+        (!('trialEndDate' in data) || data.trialEndDate is timestamp) &&
+        data.validUntil is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTrialClaim(data) {
+      return data.keys().hasAll(['id', 'userId', 'productId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'productId', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidId(data.productId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAirtmPayment(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userEmail', 'userName', 'productId', 'productName',
+          'planId', 'planName', 'billingCycle', 'amountUsd',
+          'transactionId', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'subscriptionId', 'userEmail', 'userName', 'companyName',
+          'productId', 'productName', 'planId', 'planName', 'billingCycle', 'amountUsd',
+          'paymentMethod', 'recipientAccount', 'senderAccount',
+          'airtmRecipientEmail', 'clientAirtmEmail', 'transactionId', 'status',
+          'adminNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        (!('subscriptionId' in data) || (data.subscriptionId is string && data.subscriptionId.size() <= 128)) &&
+        isValidEmail(data.userEmail) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 140)) &&
+        isValidId(data.productId) &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 120 &&
+        isValidId(data.planId) &&
+        data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 100 &&
+        data.billingCycle in ['MONTHLY', 'YEARLY'] &&
+        data.amountUsd is number && data.amountUsd >= 0 && data.amountUsd <= 1000000 &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['AIRTM', 'BKASH', 'NAGAD']) &&
+        (
+          (
+            (!('paymentMethod' in data) || data.paymentMethod == 'AIRTM') &&
+            'airtmRecipientEmail' in data &&
+            'clientAirtmEmail' in data &&
+            isValidEmail(data.airtmRecipientEmail) &&
+            data.airtmRecipientEmail == 'mdniloyparves76@gmail.com' &&
+            isValidEmail(data.clientAirtmEmail) &&
+            (!('recipientAccount' in data) || data.recipientAccount == 'mdniloyparves76@gmail.com') &&
+            (!('senderAccount' in data) || (data.senderAccount is string && data.senderAccount.size() >= 3 && data.senderAccount.size() <= 200))
+          ) || (
+            'paymentMethod' in data &&
+            data.paymentMethod in ['BKASH', 'NAGAD'] &&
+            'recipientAccount' in data &&
+            data.recipientAccount == '+8801571236697' &&
+            'senderAccount' in data &&
+            data.senderAccount is string && data.senderAccount.size() >= 6 && data.senderAccount.size() <= 30 &&
+            (!('airtmRecipientEmail' in data) || isValidEmail(data.airtmRecipientEmail)) &&
+            (!('clientAirtmEmail' in data) || isValidEmail(data.clientAirtmEmail))
+          )
+        ) &&
+        data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 120 &&
+        data.status in ['PENDING_VERIFICATION', 'VERIFIED', 'REJECTED'] &&
+        (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll([
+          'name', 'email', 'serviceInterest', 'budgetRange',
+          'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'email', 'company', 'serviceInterest', 'budgetRange',
+          'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isValidEmail(data.email) &&
+        (!('company' in data) || (data.company is string && data.company.size() <= 140)) &&
+        data.serviceInterest is string && data.serviceInterest.size() >= 2 && data.serviceInterest.size() <= 100 &&
+        data.budgetRange is string && data.budgetRange.size() >= 1 && data.budgetRange.size() <= 60 &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 2000 &&
+        data.status in ['NEW', 'CONTACTED', 'CLOSED'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAssistant(data) {
+      return data.keys().hasAll([
+          'id', 'user_id', 'name', 'role_title', 'system_prompt',
+          'welcome_message', 'is_public_template', 'created_at', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'user_id', 'name', 'role_title', 'system_prompt',
+          'welcome_message', 'is_public_template', 'created_at', 'updated_at'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.user_id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.role_title is string && data.role_title.size() >= 2 && data.role_title.size() <= 120 &&
+        data.system_prompt is string && data.system_prompt.size() >= 5 && data.system_prompt.size() <= 4000 &&
+        data.welcome_message is string && data.welcome_message.size() >= 1 && data.welcome_message.size() <= 500 &&
+        data.is_public_template is bool &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidAssistantKnowledge(data) {
+      return data.keys().hasAll([
+          'id', 'assistant_id', 'user_id', 'is_public', 'title', 'content_text', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'assistant_id', 'user_id', 'is_public', 'title', 'content_text', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.assistant_id) &&
+        isValidId(data.user_id) &&
+        data.is_public is bool &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.content_text is string && data.content_text.size() >= 1 && data.content_text.size() <= 20000 &&
+        data.created_at is timestamp;
+    }
+
+    function isValidAssistantChat(data) {
+      return data.keys().hasAll([
+          'id', 'user_id', 'assistant_id', 'assistant_name', 'title', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'user_id', 'assistant_id', 'assistant_name', 'title', 'updated_at'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.user_id) &&
+        isValidId(data.assistant_id) &&
+        data.assistant_name is string && data.assistant_name.size() >= 1 && data.assistant_name.size() <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidAssistantMessage(data) {
+      return data.keys().hasAll([
+          'id', 'chat_id', 'user_id', 'sender', 'text', 'created_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'chat_id', 'user_id', 'sender', 'text', 'created_at'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.chat_id) &&
+        isValidId(data.user_id) &&
+        data.sender in ['user', 'ai'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 15000 &&
+        data.created_at is timestamp;
+    }
+
+    function isValidUserAIQuota(data) {
+      return data.keys().hasAll([
+          'id', 'user_id', 'user_email', 'user_name', 'plan_tier',
+          'monthly_limit', 'messages_used', 'is_enabled', 'updated_at'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'user_id', 'user_email', 'user_name', 'plan_tier',
+          'monthly_limit', 'messages_used', 'is_enabled', 'updated_at'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.user_id) &&
+        isValidEmail(data.user_email) &&
+        data.user_name is string && data.user_name.size() >= 1 && data.user_name.size() <= 120 &&
+        data.plan_tier in ['Free', 'Pro', 'AgencyClient'] &&
+        data.monthly_limit is number && data.monthly_limit >= 0 && data.monthly_limit <= 1000000 &&
+        data.messages_used is number && data.messages_used >= 0 && data.messages_used <= 1000000 &&
+        data.is_enabled is bool &&
+        data.updated_at is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isAdmin() && isValidId(adminId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminId) && isValidAdminMember(incoming()) &&
+        incoming().uid == adminId && incoming().grantedAt == request.time;
+      allow update: if isAdmin() && isValidId(adminId) && isValidAdminMember(incoming()) &&
+        incoming().uid == existing().uid && incoming().grantedAt == existing().grantedAt;
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(userId) && isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        'normalizedEmail' in incoming() &&
+        isValidEmail(incoming().normalizedEmail) &&
+        !isDisposableEmail(incoming().email) &&
+        !isDisposableEmail(incoming().normalizedEmail) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isOwner(userId) && incoming().role == 'CLIENT'));
+      allow update: if isVerified() && isValidId(userId) && isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().uid == existing().uid &&
+            incoming().email == existing().email &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().role == existing().role &&
+            (!('normalizedEmail' in existing()) || incoming().normalizedEmail == existing().normalizedEmail) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'company', 'normalizedEmail', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) &&
+        incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /plans/{planId} {
+      allow get: if isValidId(planId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(planId) && isValidPlan(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(planId) && isValidPlan(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(planId);
+    }
+
+    match /subscriptions/{subscriptionId} {
+      allow get: if isValidId(subscriptionId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isVerified() && isValidId(subscriptionId) && isValidSubscription(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status in ['PENDING', 'TRIAL', 'TRIAL_ACTIVE'] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().status == 'PENDING' ||
+          (
+            incoming().status in ['TRIAL', 'TRIAL_ACTIVE'] &&
+            (!('paymentMethod' in incoming()) || incoming().paymentMethod == 'FREE_TRIAL') &&
+            'normalizedEmail' in incoming() &&
+            isValidEmail(incoming().normalizedEmail) &&
+            !isDisposableEmail(incoming().userEmail) &&
+            !isDisposableEmail(incoming().normalizedEmail) &&
+            (!('clientAirtmEmail' in incoming()) || !isDisposableEmail(incoming().clientAirtmEmail)) &&
+            (
+              incoming().status != 'TRIAL_ACTIVE' ||
+              (
+                ('trialStartDate' in incoming()) &&
+                ('trialEndDate' in incoming()) &&
+                incoming().trialStartDate == request.time &&
+                incoming().trialEndDate > request.time &&
+                incoming().trialEndDate <= request.time + duration.value(15, 'd')
+              )
+            ) &&
+            !exists(/databases/$(database)/documents/trialClaims/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/trialClaims/$(request.auth.uid))
+          )
+        );
+      allow update: if isVerified() && isValidId(subscriptionId) && isValidSubscription(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status != 'CANCELLED' &&
+            incoming().status == 'CANCELLED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status in ['TRIAL', 'TRIAL_ACTIVE'] &&
+            incoming().status == 'EXPIRED' &&
+            (
+              ('trialEndDate' in existing() && request.time > existing().trialEndDate) ||
+              request.time > existing().validUntil
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(subscriptionId);
+    }
+
+    match /trialClaims/{claimId} {
+      allow get: if isValidId(claimId);
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(claimId) && isValidTrialClaim(incoming()) &&
+        incoming().id == claimId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        !exists(/databases/$(database)/documents/trialClaims/$(claimId));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(claimId);
+    }
+
+    match /airtmPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isVerified() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(paymentId) && isValidAirtmPayment(incoming()) &&
+        incoming().id == paymentId &&
+        incoming().status == 'PENDING_VERIFICATION' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerified() && incoming().userId == request.auth.uid) ||
+          (!isSignedIn() && incoming().userId == 'guest')
+        );
+      allow update: if isAdmin() && isValidId(paymentId) && isValidAirtmPayment(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+
+    match /leads/{leadId} {
+      allow get: if isAdmin() && isValidId(leadId);
+      allow list: if isAdmin();
+      allow create: if isValidId(leadId) && isValidLead(incoming()) &&
+        incoming().status == 'NEW' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(leadId) && isValidLead(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(leadId);
+    }
+
+    match /assistants/{assistantId} {
+      allow get: if isSignedIn() && isValidId(assistantId) &&
+        (isAdmin() || existing().is_public_template == true || existing().user_id == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isAdmin() || resource.data.is_public_template == true || resource.data.user_id == request.auth.uid);
+      allow create: if isVerified() && isValidId(assistantId) && isValidAssistant(incoming()) &&
+        incoming().id == assistantId &&
+        incoming().user_id == request.auth.uid &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        (isAdmin() || incoming().is_public_template == false);
+      allow update: if isVerified() && isValidId(assistantId) && isValidAssistant(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().user_id == existing().user_id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().user_id == request.auth.uid &&
+            existing().is_public_template == false &&
+            incoming().is_public_template == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'role_title', 'system_prompt', 'welcome_message', 'updated_at'
+            ])
+          )
+        );
+      allow delete: if isValidId(assistantId) &&
+        (isAdmin() || (isVerified() && existing().user_id == request.auth.uid && existing().is_public_template == false));
+    }
+
+    match /assistantKnowledge/{knowledgeId} {
+      allow get: if isSignedIn() && isValidId(knowledgeId) &&
+        (isAdmin() || existing().is_public == true || existing().user_id == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isAdmin() || resource.data.is_public == true || resource.data.user_id == request.auth.uid);
+      allow create: if isVerified() && isValidId(knowledgeId) && isValidAssistantKnowledge(incoming()) &&
+        incoming().id == knowledgeId &&
+        incoming().user_id == request.auth.uid &&
+        incoming().created_at == request.time &&
+        exists(/databases/$(database)/documents/assistants/$(incoming().assistant_id)) &&
+        (
+          isAdmin() ||
+          (
+            incoming().is_public == false &&
+            get(/databases/$(database)/documents/assistants/$(incoming().assistant_id)).data.user_id == request.auth.uid
+          )
+        );
+      allow update: if isVerified() && isValidId(knowledgeId) && isValidAssistantKnowledge(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().assistant_id == existing().assistant_id &&
+        incoming().user_id == existing().user_id &&
+        incoming().created_at == existing().created_at &&
+        (
+          isAdmin() ||
+          (
+            existing().user_id == request.auth.uid &&
+            existing().is_public == false &&
+            incoming().is_public == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content_text'])
+          )
+        );
+      allow delete: if isValidId(knowledgeId) &&
+        (isAdmin() || (isVerified() && existing().user_id == request.auth.uid && existing().is_public == false));
+    }
+
+    match /assistantChats/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId) &&
+        (isAdmin() || existing().user_id == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isAdmin() || resource.data.user_id == request.auth.uid);
+      allow create: if isVerified() && isValidId(chatId) && isValidAssistantChat(incoming()) &&
+        incoming().id == chatId &&
+        incoming().user_id == request.auth.uid &&
+        incoming().updated_at == request.time &&
+        exists(/databases/$(database)/documents/assistants/$(incoming().assistant_id)) &&
+        (
+          isAdmin() ||
+          get(/databases/$(database)/documents/assistants/$(incoming().assistant_id)).data.is_public_template == true ||
+          get(/databases/$(database)/documents/assistants/$(incoming().assistant_id)).data.user_id == request.auth.uid
+        );
+      allow update: if isVerified() && isValidId(chatId) && isValidAssistantChat(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().user_id == existing().user_id &&
+        incoming().assistant_id == existing().assistant_id &&
+        incoming().updated_at == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().user_id == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'assistant_name', 'updated_at'])
+          )
+        );
+      allow delete: if isValidId(chatId) &&
+        (isAdmin() || (isVerified() && existing().user_id == request.auth.uid));
+    }
+
+    match /assistantMessages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) &&
+        (isAdmin() || existing().user_id == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isAdmin() || resource.data.user_id == request.auth.uid);
+      allow create: if isVerified() && isValidId(messageId) && isValidAssistantMessage(incoming()) &&
+        incoming().id == messageId &&
+        incoming().user_id == request.auth.uid &&
+        incoming().created_at == request.time &&
+        exists(/databases/$(database)/documents/assistantChats/$(incoming().chat_id)) &&
+        get(/databases/$(database)/documents/assistantChats/$(incoming().chat_id)).data.user_id == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidId(messageId) &&
+        (isAdmin() || (isVerified() && existing().user_id == request.auth.uid));
+    }
+
+    match /userAIQuota/{quotaId} {
+      allow get: if isValidId(quotaId) && (isOwner(quotaId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(quotaId) && isValidUserAIQuota(incoming()) &&
+        incoming().id == quotaId &&
+        incoming().user_id == quotaId &&
+        incoming().updated_at == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(quotaId) &&
+            incoming().plan_tier == 'Free' &&
+            incoming().monthly_limit == 25 &&
+            incoming().messages_used == 0 &&
+            incoming().is_enabled == true
+          )
+        );
+      allow update: if isVerified() && isValidId(quotaId) && isValidUserAIQuota(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().user_id == existing().user_id &&
+        incoming().updated_at == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(quotaId) &&
+            existing().is_enabled == true &&
+            incoming().plan_tier == existing().plan_tier &&
+            incoming().monthly_limit == existing().monthly_limit &&
+            incoming().is_enabled == existing().is_enabled &&
+            incoming().user_email == existing().user_email &&
+            incoming().user_name == existing().user_name &&
+            incoming().messages_used == existing().messages_used + 1 &&
+            incoming().messages_used <= existing().monthly_limit &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['messages_used', 'updated_at'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(quotaId);
+    }
+  }
+}

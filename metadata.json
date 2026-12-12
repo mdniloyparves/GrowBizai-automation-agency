@@ -1,0 +1,6 @@
+{
+  "name": "GrowBizAI",
+  "description": "GrowBizAI is an AI Automation Agency and SaaS Venture Studio building production AI workflows, enterprise SaaS platforms, and client operations portals.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

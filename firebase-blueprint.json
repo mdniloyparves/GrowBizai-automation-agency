@@ -1,0 +1,897 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated client or admin account profile with RBAC role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "normalizedEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["CLIENT", "ADMIN"]
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Explicit super-admin membership marker keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "SaasProduct": {
+      "title": "SaasProduct",
+      "description": "Commercial SaaS product offered by GrowBizAI Venture Studio.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "tagline": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 180
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1500
+        },
+        "demoUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "appUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "startingPrice": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["LIVE", "COMING_SOON"]
+        },
+        "highlights": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "slug",
+        "category",
+        "tagline",
+        "description",
+        "demoUrl",
+        "appUrl",
+        "imageUrl",
+        "startingPrice",
+        "status",
+        "highlights",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PricingPlan": {
+      "title": "PricingPlan",
+      "description": "Subscription tier or custom agency retainer plan managed via Admin Console.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "enum": ["SAAS", "AGENCY"]
+        },
+        "monthlyPrice": {
+          "type": "number"
+        },
+        "yearlyPrice": {
+          "type": "number"
+        },
+        "trialDays": {
+          "type": "number"
+        },
+        "isPopular": {
+          "type": "boolean"
+        },
+        "features": {
+          "type": "array"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "audience",
+        "category",
+        "monthlyPrice",
+        "yearlyPrice",
+        "trialDays",
+        "isPopular",
+        "features",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Client SaaS subscription or 14-day trial request.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "normalizedEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "appUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "planId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "planName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["MONTHLY", "YEARLY"]
+        },
+        "amountUsd": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "TRIAL", "TRIAL_ACTIVE", "ACTIVE", "EXPIRED", "CANCELLED"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["AIRTM", "BKASH", "NAGAD", "FREE_TRIAL"]
+        },
+        "recipientAccount": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200
+        },
+        "senderAccount": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200
+        },
+        "airtmRecipientEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "clientAirtmEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "airtmTransactionId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "trialStartDate": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "trialEndDate": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "validUntil": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "userEmail",
+        "userName",
+        "productId",
+        "productName",
+        "appUrl",
+        "planId",
+        "planName",
+        "billingCycle",
+        "amountUsd",
+        "status",
+        "validUntil",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AgencyLead": {
+      "title": "AgencyLead",
+      "description": "AI consultation and custom automation inquiry captured from the public landing page.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "serviceInterest": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "budgetRange": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["NEW", "CONTACTED", "CLOSED"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "email",
+        "serviceInterest",
+        "budgetRange",
+        "message",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Assistant": {
+      "title": "Assistant",
+      "description": "Custom or public template AI assistant persona with system instructions and welcome message.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "role_title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "system_prompt": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 4000
+        },
+        "welcome_message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "is_public_template": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "user_id",
+        "name",
+        "role_title",
+        "system_prompt",
+        "welcome_message",
+        "is_public_template",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "AssistantKnowledge": {
+      "title": "AssistantKnowledge",
+      "description": "Grounding knowledge snippet or document text attached to a specific AI assistant.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assistant_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "is_public": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "content_text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "assistant_id",
+        "user_id",
+        "is_public",
+        "title",
+        "content_text",
+        "created_at"
+      ]
+    },
+    "AssistantChat": {
+      "title": "AssistantChat",
+      "description": "Chat session owned by an authenticated user with a selected AI assistant.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assistant_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assistant_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "user_id",
+        "assistant_id",
+        "assistant_name",
+        "title",
+        "updated_at"
+      ]
+    },
+    "AssistantMessage": {
+      "title": "AssistantMessage",
+      "description": "Individual user or AI message inside an AssistantChat session.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chat_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sender": {
+          "type": "string",
+          "enum": ["user", "ai"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 15000
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "chat_id",
+        "user_id",
+        "sender",
+        "text",
+        "created_at"
+      ]
+    },
+    "UserAIQuota": {
+      "title": "UserAIQuota",
+      "description": "Per-user AI Assistant SaaS plan tier, monthly message quota, usage counter, and access flag.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user_email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "user_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "plan_tier": {
+          "type": "string",
+          "enum": ["Free", "Pro", "AgencyClient"]
+        },
+        "monthly_limit": {
+          "type": "number"
+        },
+        "messages_used": {
+          "type": "number"
+        },
+        "is_enabled": {
+          "type": "boolean"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "user_id",
+        "user_email",
+        "user_name",
+        "plan_tier",
+        "monthly_limit",
+        "messages_used",
+        "is_enabled",
+        "updated_at"
+      ]
+    },
+    "AirtmPaymentRequest": {
+      "title": "AirtmPaymentRequest",
+      "description": "Manual AirTM peer-to-peer payment confirmation queued for Admin verification.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subscriptionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "planId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "planName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["MONTHLY", "YEARLY"]
+        },
+        "amountUsd": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["AIRTM", "BKASH", "NAGAD"]
+        },
+        "recipientAccount": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200
+        },
+        "senderAccount": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "airtmRecipientEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "clientAirtmEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "transactionId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING_VERIFICATION", "VERIFIED", "REJECTED"]
+        },
+        "adminNotes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userEmail",
+        "userName",
+        "productId",
+        "productName",
+        "planId",
+        "planName",
+        "billingCycle",
+        "amountUsd",
+        "transactionId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrialClaim": {
+      "title": "TrialClaim",
+      "description": "One-time anti-abuse trial marker keyed by userId or hashed normalized email.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "productId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user accounts and profile metadata. PII isolated to owner and admins."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Super-admin authorization documents."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/SaasProduct" },
+      "description": "Publicly readable SaaS venture catalog managed by admins."
+    },
+    "/plans/{planId}": {
+      "schema": { "$ref": "#/entities/PricingPlan" },
+      "description": "Publicly readable SaaS and agency retainer pricing plans managed by admins."
+    },
+    "/subscriptions/{subscriptionId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Client product subscriptions and trials scoped by userId."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/AgencyLead" },
+      "description": "Consultation leads submitted via public contact form; readable and manageable only by admins."
+    },
+    "/assistants/{assistantId}": {
+      "schema": { "$ref": "#/entities/Assistant" },
+      "description": "Public AI assistant templates managed by admins and private custom assistants owned by users."
+    },
+    "/assistantKnowledge/{knowledgeId}": {
+      "schema": { "$ref": "#/entities/AssistantKnowledge" },
+      "description": "Knowledge base documents linked to assistants; isolated to owner or public template."
+    },
+    "/assistantChats/{chatId}": {
+      "schema": { "$ref": "#/entities/AssistantChat" },
+      "description": "Private chat sessions owned by authenticated users."
+    },
+    "/assistantMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/AssistantMessage" },
+      "description": "Append-only chat messages belonging to an AssistantChat session."
+    },
+    "/userAIQuota/{quotaId}": {
+      "schema": { "$ref": "#/entities/UserAIQuota" },
+      "description": "Per-user AI Assistant plan tier, monthly message allowance, usage count, and access switch."
+    },
+    "/airtmPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/AirtmPaymentRequest" },
+      "description": "AirTM payment confirmations queued for manual Super Admin verification."
+    },
+    "/trialClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/TrialClaim" },
+      "description": "Immutable per-account and per-hashed-email trial claim markers preventing repeat 14-day free trials."
+    }
+  }
+}
