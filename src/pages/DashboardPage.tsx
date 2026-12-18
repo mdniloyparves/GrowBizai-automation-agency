@@ -18,19 +18,28 @@ import {
 } from 'lucide-react';
 import { AirtmPaymentPanel } from '../components/AirtmPaymentPanel';
 import { ProductDemoModal } from '../components/ProductDemoModal';
+import { SavedRoiComparisonSection } from '../components/SavedRoiComparisonSection';
 import { useAuth } from '../context/AuthContext';
 import { DEFAULT_SAAS_PRODUCTS } from '../data/catalogDefaults';
 import {
   cancelOwnSubscription,
+  deleteRoiReport,
+  fetchUserRoiReports,
   fetchUserSubscriptions,
   getOrCreateUserAIQuota,
   getTrialDaysLeft,
   getTrialEndDate,
   isTrialExpiredNow,
   isTrialSubscriptionRecord,
+  updateRoiReport,
   updateUserCompanyProfile,
 } from '../services/firestoreService';
-import type { SaasProduct, SubscriptionRecord, UserAIQuota } from '../types/domain';
+import type {
+  RoiReportRecord,
+  SaasProduct,
+  SubscriptionRecord,
+  UserAIQuota,
+} from '../types/domain';
 
 function StatusDisplay({ sub }: { sub: SubscriptionRecord }) {
   if (sub.status === 'ACTIVE') {
@@ -44,23 +53,21 @@ function StatusDisplay({ sub }: { sub: SubscriptionRecord }) {
   if (sub.status === 'TRIAL_ACTIVE' || sub.status === 'TRIAL') {
     const daysLeft = getTrialDaysLeft(sub);
     return (
-      <div className="space-y-1">
+      <div className="space-y-0.5">
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-300">
           <Clock className="w-3.5 h-3.5 shrink-0" />
           14-Day Trial Active
         </span>
-        <div>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-[11px] font-semibold text-cyan-200 whitespace-nowrap">
-            {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left in your free trial
-          </span>
-        </div>
+        <p className="text-[11px] font-medium text-cyan-200/90 whitespace-nowrap">
+          {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left in trial
+        </p>
       </div>
     );
   }
   if (sub.status === 'EXPIRED') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-950/60 border border-rose-500/40 text-xs font-semibold text-rose-300">
-        <Lock className="w-3 h-3 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-300">
+        <Lock className="w-3.5 h-3.5 shrink-0" />
         Expired
       </span>
     );
@@ -84,6 +91,7 @@ function StatusDisplay({ sub }: { sub: SubscriptionRecord }) {
 export function DashboardPage() {
   const { profile, isAdmin, signOut, refreshProfile } = useAuth();
   const [subscriptions, setSubscriptions] = useState<SubscriptionRecord[]>([]);
+  const [roiReports, setRoiReports] = useState<RoiReportRecord[]>([]);
   const [aiQuota, setAiQuota] = useState<UserAIQuota | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -99,12 +107,14 @@ export function DashboardPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [items, quota] = await Promise.all([
+      const [items, quota, savedReports] = await Promise.all([
         fetchUserSubscriptions(userProfile.uid),
         getOrCreateUserAIQuota(userProfile),
+        fetchUserRoiReports(userProfile.uid).catch(() => []),
       ]);
       setSubscriptions(items);
       setAiQuota(quota);
+      setRoiReports(savedReports);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to load your subscriptions.');
     } finally {
@@ -119,6 +129,22 @@ export function DashboardPage() {
       void loadSubscriptions(profile);
     }
   }, [profile]);
+
+  const handleUpdateRoiReport = async (
+    reportId: string,
+    updates: { title?: string; notes?: string },
+  ) => {
+    await updateRoiReport(reportId, updates);
+    if (profile) {
+      const refreshed = await fetchUserRoiReports(profile.uid).catch(() => roiReports);
+      setRoiReports(refreshed);
+    }
+  };
+
+  const handleDeleteRoiReport = async (reportId: string) => {
+    await deleteRoiReport(reportId);
+    setRoiReports((prev) => prev.filter((r) => r.id !== reportId));
+  };
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -268,11 +294,12 @@ export function DashboardPage() {
       {activeTrialSubs.length > 0 && (
         <div className="rounded-xl bg-[#091229] border border-cyan-500/35 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-xs font-semibold text-cyan-200">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-300">
               <Clock className="w-3.5 h-3.5 shrink-0" />
               {getTrialDaysLeft(activeTrialSubs[0])}{' '}
               {getTrialDaysLeft(activeTrialSubs[0]) === 1 ? 'day' : 'days'} left in your free trial
             </span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
             <span className="text-xs text-[#94A3B8]">
               {activeTrialSubs[0].productName} ({activeTrialSubs[0].planName}) · Ends{' '}
               <span className="font-mono text-white">
@@ -300,13 +327,13 @@ export function DashboardPage() {
             <Bot className="w-5 h-5 text-[#10B981]" />
           </div>
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-base font-semibold text-white">
                 Personal AI Assistant Workspace
               </h2>
               {aiQuota && (
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#FBBF24]/15 text-[#FBBF24] border border-[#FBBF24]/30">
-                  {aiQuota.plan_tier} Tier
+                <span className="text-xs font-semibold text-[#FBBF24]">
+                  · {aiQuota.plan_tier} Tier
                 </span>
               )}
             </div>
@@ -434,7 +461,12 @@ export function DashboardPage() {
                         </td>
                         <td className="py-4 px-5 text-slate-300">
                           <div>
-                            {sub.planName} · {sub.billingCycle === 'YEARLY' ? 'Yearly' : 'Monthly'}
+                            {sub.planName} ·{' '}
+                            {sub.billingCycle === 'LIFETIME'
+                              ? 'Lifetime'
+                              : sub.billingCycle === 'YEARLY'
+                                ? 'Yearly'
+                                : 'Monthly'}
                           </div>
                           {(sub.paymentMethod === 'AIRTM' ||
                             sub.paymentMethod === 'BKASH' ||
@@ -451,17 +483,21 @@ export function DashboardPage() {
                             )}
                         </td>
                         <td className="py-4 px-5 text-right font-mono tabular-nums text-white">
-                          ${sub.amountUsd}/mo
+                          {sub.billingCycle === 'LIFETIME'
+                            ? `$${sub.amountUsd} once`
+                            : `$${sub.amountUsd}/mo`}
                         </td>
                         <td className="py-4 px-5">
                           <StatusDisplay sub={sub} />
                         </td>
                         <td className="py-4 px-5 font-mono tabular-nums text-xs text-slate-300">
-                          {expiryDate.toLocaleDateString('en-US', {
-                            year: 'numeric',
-                            month: 'short',
-                            day: 'numeric',
-                          })}
+                          {sub.billingCycle === 'LIFETIME'
+                            ? 'Lifetime Access'
+                            : expiryDate.toLocaleDateString('en-US', {
+                                year: 'numeric',
+                                month: 'short',
+                                day: 'numeric',
+                              })}
                         </td>
                         <td className="py-4 px-5 text-right">
                           <div className="inline-flex items-center justify-end gap-2">
@@ -528,6 +564,14 @@ export function DashboardPage() {
           </div>
         )}
       </section>
+
+      {/* Saved ROI Scenarios & Comparison */}
+      <SavedRoiComparisonSection
+        reports={roiReports}
+        loading={loading}
+        onUpdate={handleUpdateRoiReport}
+        onDelete={handleDeleteRoiReport}
+      />
 
       {/* Organization Profile Form */}
       <section className="pt-8 border-t border-slate-800/70">

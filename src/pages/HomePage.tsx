@@ -1,11 +1,22 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { motion } from 'motion/react';
 import { ArrowRight, BarChart3, Check, CheckCircle2, ChevronRight, FileSpreadsheet, Languages, LayoutDashboard, Link2 } from 'lucide-react';
 import { AiRoiCalculator, type RoiEstimateSummary } from '../components/AiRoiCalculator';
 import { ClientTestimonialsCarousel } from '../components/ClientTestimonialsCarousel';
 import { FaqSection } from '../components/FaqSection';
 import { GrowBizIntroVideo } from '../components/GrowBizIntroVideo';
 import { KeywordProPricingModal } from '../components/KeywordProPricingModal';
+import {
+  AmbientGridBackdrop,
+  AutomationPipelineGraphic,
+  CountUpMetric,
+  MOTION_EASE,
+  MotionReveal,
+  MotionStaggerGrid,
+  MotionStaggerItem,
+  SPRING_SNAPPY,
+} from '../components/MotionGraphics';
 import { OperationalAnalyticsDrawer } from '../components/OperationalAnalyticsDrawer';
 import { ProductDemoModal } from '../components/ProductDemoModal';
 import { SafeImage } from '../components/SafeImage';
@@ -15,6 +26,7 @@ import {
   ALL_PRODUCT_PRICING_PLANS,
   DEFAULT_PRICING_PLANS,
   DEFAULT_SAAS_PRODUCTS,
+  getProductLifetimePrice,
 } from '../data/catalogDefaults';
 import {
   loadKeywordProState,
@@ -30,7 +42,7 @@ import {
   type CrmTarget,
 } from '../services/crmSyncService';
 import { fetchPlans, fetchProducts, submitLead } from '../services/firestoreService';
-import type { PricingPlan, SaasProduct } from '../types/domain';
+import type { BillingCycle, PricingPlan, SaasProduct } from '../types/domain';
 import { DISPOSABLE_EMAIL_ERROR_MESSAGE, isDisposableEmail } from '../utils/emailValidation';
 
 export function HomePage() {
@@ -41,6 +53,7 @@ export function HomePage() {
 
   const [demoProduct, setDemoProduct] = useState<SaasProduct | null>(null);
   const [subscribeProduct, setSubscribeProduct] = useState<SaasProduct | null>(null);
+  const [subscribeCycle, setSubscribeCycle] = useState<BillingCycle>('MONTHLY');
   const [subscribeOpen, setSubscribeOpen] = useState(false);
   const [keywordProPricingOpen, setKeywordProPricingOpen] = useState(false);
   const [analyticsDrawerOpen, setAnalyticsDrawerOpen] = useState(false);
@@ -150,6 +163,13 @@ export function HomePage() {
       setKeywordProPricingOpen(true);
       return;
     }
+    setSubscribeCycle('MONTHLY');
+    setSubscribeProduct(product);
+    setSubscribeOpen(true);
+  };
+
+  const handleOpenLifetime = (product: SaasProduct) => {
+    setSubscribeCycle('LIFETIME');
     setSubscribeProduct(product);
     setSubscribeOpen(true);
   };
@@ -281,28 +301,44 @@ export function HomePage() {
     <div>
       {/* 1. Hero Section */}
       <section className="relative overflow-hidden">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-          <div className="absolute -top-36 left-1/4 w-[560px] h-[560px] rounded-full bg-[#10B981]/[0.10] blur-[120px]" />
-          <div className="absolute -top-24 right-[15%] w-[480px] h-[480px] rounded-full bg-[#FBBF24]/[0.08] blur-[120px]" />
-        </div>
+        <AmbientGridBackdrop />
 
         <div className="max-w-7xl mx-auto px-6 pt-12 pb-16 lg:pt-16 lg:pb-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             <div className="lg:col-span-5">
-              <p className="text-lg sm:text-xl font-medium tracking-wide text-[#10B981] mb-3">
+              <motion.p
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.35, ease: MOTION_EASE }}
+                className="text-lg sm:text-xl font-medium tracking-wide text-[#10B981] mb-3"
+              >
                 Automate Smarter, Grow Faster
-              </p>
-              <h1 className="font-display text-[clamp(2.15rem,3.4vw,3.35rem)] font-bold leading-[1.08] tracking-tight text-white text-balance">
+              </motion.p>
+              <motion.h1
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.42, delay: 0.05, ease: MOTION_EASE }}
+                className="font-display text-[clamp(2.15rem,3.4vw,3.35rem)] font-bold leading-[1.08] tracking-tight text-white text-balance"
+              >
                 Replace Manual Work with{' '}
                 <span className="text-metallic">Intelligent AI Systems</span>
-              </h1>
-              <p className="mt-5 text-base text-[#94A3B8] leading-relaxed">
+              </motion.h1>
+              <motion.p
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.42, delay: 0.1, ease: MOTION_EASE }}
+                className="mt-5 text-base text-[#94A3B8] leading-relaxed"
+              >
                 Stop losing leads to slow replies. We build 24/7 AI Sales Agents, automated WhatsApp
                 pipelines, and custom SaaS tools that cut your workload by 80% and turn visitors into
                 paying customers—automatically.
-              </p>
-              <button
+              </motion.p>
+              <motion.button
                 type="button"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.38, delay: 0.14, ease: MOTION_EASE }}
+                whileHover={{ x: 2 }}
                 aria-expanded={analyticsDrawerOpen}
                 onClick={() => setAnalyticsDrawerOpen(true)}
                 className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-[#10B981] hover:text-[#FCD34D] bg-white/[0.03] hover:bg-white/[0.06] border border-[#10B981]/30 hover:border-[#FBBF24]/50 rounded-lg transition-colors whitespace-nowrap"
@@ -310,63 +346,87 @@ export function HomePage() {
                 <BarChart3 className="w-3.5 h-3.5 shrink-0" />
                 <span>Inspect Deep Analytics &amp; Operational Metrics</span>
                 <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-              </button>
+              </motion.button>
 
-              <div className="mt-8 flex flex-wrap items-center gap-4">
-                <button
+              <motion.div
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.4, delay: 0.18, ease: MOTION_EASE }}
+                className="mt-8 flex flex-wrap items-center gap-4"
+              >
+                <motion.button
                   type="button"
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.98 }}
+                  transition={SPRING_SNAPPY}
                   onClick={() => scrollToSection('products')}
                   className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold btn-primary-glow rounded-lg whitespace-nowrap"
                 >
                   Explore SaaS Products
                   <ArrowRight className="w-4 h-4" />
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.98 }}
+                  transition={SPRING_SNAPPY}
                   onClick={() => scrollToSection('consultation')}
                   className="inline-flex items-center gap-2 px-6 py-3 text-sm font-medium btn-secondary-glass rounded-lg whitespace-nowrap"
                 >
                   Book AI Consultation
-                </button>
-              </div>
+                </motion.button>
+              </motion.div>
             </div>
 
-            <div className="lg:col-span-7">
+            <motion.div
+              initial={{ opacity: 0, y: 18, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.5, delay: 0.12, ease: MOTION_EASE }}
+              className="lg:col-span-7"
+            >
               <GrowBizIntroVideo
                 onExploreProducts={() => scrollToSection('products')}
                 onBookConsultation={() => scrollToSection('consultation')}
                 showTheaterLink
                 showChapterBar
               />
-            </div>
+            </motion.div>
           </div>
 
           {/* Full-width 4-column Benchmark Strip below Hero */}
-          <div className="mt-14 grid grid-cols-2 lg:grid-cols-4 gap-6 pt-8 border-t border-slate-800/70">
-            <div>
-              <p className="font-mono tabular-nums text-2xl font-bold text-white">14 Days</p>
+          <MotionStaggerGrid className="mt-14 grid grid-cols-2 lg:grid-cols-4 gap-6 pt-8 border-t border-slate-800/70">
+            <MotionStaggerItem>
+              <p className="font-mono tabular-nums text-2xl font-bold text-white">
+                <CountUpMetric value={14} suffix=" Days" />
+              </p>
               <p className="text-xs text-[#94A3B8] mt-1">Risk-free SaaS product trial window</p>
-            </div>
-            <div>
-              <p className="font-mono tabular-nums text-2xl font-bold text-white">&lt; 15s</p>
+            </MotionStaggerItem>
+            <MotionStaggerItem>
+              <p className="font-mono tabular-nums text-2xl font-bold text-white">
+                <CountUpMetric value={15} prefix="< " suffix="s" />
+              </p>
               <p className="text-xs text-[#94A3B8] mt-1">Automated WhatsApp lead qualification</p>
-            </div>
-            <div>
-              <p className="font-mono tabular-nums text-2xl font-bold text-white">99.9%</p>
+            </MotionStaggerItem>
+            <MotionStaggerItem>
+              <p className="font-mono tabular-nums text-2xl font-bold text-white">
+                <CountUpMetric value={99.9} decimals={1} suffix="%" />
+              </p>
               <p className="text-xs text-[#94A3B8] mt-1">Cloudflare &amp; Firestore uptime SLA</p>
-            </div>
-            <div>
-              <p className="font-mono tabular-nums text-2xl font-bold text-white">30 Days</p>
+            </MotionStaggerItem>
+            <MotionStaggerItem>
+              <p className="font-mono tabular-nums text-2xl font-bold text-white">
+                <CountUpMetric value={30} suffix=" Days" />
+              </p>
               <p className="text-xs text-[#94A3B8] mt-1">Custom agency automation sprint delivery</p>
-            </div>
-          </div>
+            </MotionStaggerItem>
+          </MotionStaggerGrid>
         </div>
       </section>
 
       {/* 2. AI Automation Services Section (Asymmetric Bento Layout) */}
       <section className="border-t border-slate-800/70 bg-[#091229]/90">
         <div className="max-w-7xl mx-auto px-6 py-20">
-          <div className="max-w-2xl mb-12">
+          <MotionReveal className="max-w-2xl mb-10">
             <p className="text-xs font-medium text-[#10B981] mb-2">Agency Capabilities</p>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight text-balance">
               Engineered Automation Systems Built for{' '}
@@ -376,107 +436,117 @@ export function HomePage() {
               We replace fragmented manual spreadsheets and slow response queues with auditable,
               API-first AI pipelines tailored to your existing stack.
             </p>
-          </div>
+          </MotionReveal>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 glass-card glass-card-hover rounded-xl p-8 flex flex-col justify-between">
-              <div>
-                <h3 className="font-display text-xl font-semibold text-white">
-                  01. WhatsApp Business &amp; CRM Pipeline Automation
-                </h3>
-                <p className="mt-3 text-sm text-[#94A3B8] leading-relaxed max-w-2xl">
-                  Connect inbound Meta ads, website forms, and WhatsApp Business numbers directly to
-                  HubSpot, Pipedrive, or custom Firestore ledgers. Leads are scored, enriched, and
-                  booked onto sales calendars automatically with zero manual copy-paste.
-                </p>
-              </div>
-              <div className="mt-8 pt-6 border-t border-slate-800/70 grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-                <div>
-                  <p className="font-medium text-white">Instant Lead Routing</p>
-                  <p className="text-xs text-[#94A3B8] mt-1">Round-robin &amp; territory rules</p>
-                </div>
-                <div>
-                  <p className="font-medium text-white">Bi-Directional Sync</p>
-                  <p className="text-xs text-[#94A3B8] mt-1">HubSpot, Zoho &amp; Pipedrive</p>
-                </div>
-                <div>
-                  <p className="font-medium text-white">Follow-Up Cadences</p>
-                  <p className="text-xs text-[#94A3B8] mt-1">Automated reminders &amp; invoices</p>
-                </div>
-              </div>
-            </div>
+          <MotionReveal delay={0.08}>
+            <AutomationPipelineGraphic onScopeWorkflow={() => scrollToSection('consultation')} />
+          </MotionReveal>
 
-            <div className="glass-card glass-card-hover rounded-xl p-8 flex flex-col justify-between">
-              <div>
-                <h3 className="font-display text-xl font-semibold text-white">
-                  02. Conversational AI Agents
-                </h3>
-                <p className="mt-3 text-sm text-[#94A3B8] leading-relaxed">
-                  Domain-grounded support and booking assistants trained strictly on your verified
-                  SOPs, price lists, and clinical or product catalogs—with deterministic human
-                  handoff rules.
-                </p>
+          <MotionStaggerGrid className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <MotionStaggerItem className="lg:col-span-2">
+              <div className="h-full glass-card glass-card-hover rounded-xl p-8 flex flex-col justify-between">
+                <div>
+                  <h3 className="font-display text-xl font-semibold text-white">
+                    01. WhatsApp Business &amp; CRM Pipeline Automation
+                  </h3>
+                  <p className="mt-3 text-sm text-[#94A3B8] leading-relaxed max-w-2xl">
+                    Connect inbound Meta ads, website forms, and WhatsApp Business numbers directly to
+                    HubSpot, Pipedrive, or custom Firestore ledgers. Leads are scored, enriched, and
+                    booked onto sales calendars automatically with zero manual copy-paste.
+                  </p>
+                </div>
+                <div className="mt-8 pt-6 border-t border-slate-800/70 grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+                  <div>
+                    <p className="font-medium text-white">Instant Lead Routing</p>
+                    <p className="text-xs text-[#94A3B8] mt-1">Round-robin &amp; territory rules</p>
+                  </div>
+                  <div>
+                    <p className="font-medium text-white">Bi-Directional Sync</p>
+                    <p className="text-xs text-[#94A3B8] mt-1">HubSpot, Zoho &amp; Pipedrive</p>
+                  </div>
+                  <div>
+                    <p className="font-medium text-white">Follow-Up Cadences</p>
+                    <p className="text-xs text-[#94A3B8] mt-1">Automated reminders &amp; invoices</p>
+                  </div>
+                </div>
               </div>
-              <ul className="mt-6 space-y-2.5 text-xs text-slate-300 pt-5 border-t border-slate-800/70">
-                <li className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-[#10B981] shrink-0" />
-                  <span>Zero-hallucination citation retrieval</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-[#10B981] shrink-0" />
-                  <span>Multi-language web &amp; WhatsApp support</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-[#10B981] shrink-0" />
-                  <span>Live appointment &amp; order lookups</span>
-                </li>
-              </ul>
-              <div className="mt-5 pt-4 border-t border-slate-800/70">
-                <Link
-                  to="/live-translate"
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold btn-secondary-glass rounded-lg whitespace-nowrap hover:border-[#10B981]/50 hover:text-[#10B981] transition-colors"
-                >
-                  <Languages className="w-4 h-4 text-[#10B981] shrink-0" />
-                  <span>Try Live Speech Translator</span>
-                </Link>
-              </div>
-            </div>
+            </MotionStaggerItem>
 
-            <div className="lg:col-span-3 glass-card glass-card-hover rounded-xl p-8 grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
-              <div className="md:col-span-7">
-                <h3 className="font-display text-xl font-semibold text-white">
-                  03. Custom AI Workflows &amp; Back-Office Orchestration
-                </h3>
-                <p className="mt-2.5 text-sm text-[#94A3B8] leading-relaxed">
-                  Automate PDF invoice parsing, compliance document audits, hospital lab report
-                  dispatch, and internal Slack reporting using reliable server-side webhook workers
-                  and structured database triggers.
-                </p>
+            <MotionStaggerItem>
+              <div className="h-full glass-card glass-card-hover rounded-xl p-8 flex flex-col justify-between">
+                <div>
+                  <h3 className="font-display text-xl font-semibold text-white">
+                    02. Conversational AI Agents
+                  </h3>
+                  <p className="mt-3 text-sm text-[#94A3B8] leading-relaxed">
+                    Domain-grounded support and booking assistants trained strictly on your verified
+                    SOPs, price lists, and clinical or product catalogs—with deterministic human
+                    handoff rules.
+                  </p>
+                </div>
+                <ul className="mt-6 space-y-2.5 text-xs text-slate-300 pt-5 border-t border-slate-800/70">
+                  <li className="flex items-center gap-2">
+                    <Check className="w-4 h-4 text-[#10B981] shrink-0" />
+                    <span>Zero-hallucination citation retrieval</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <Check className="w-4 h-4 text-[#10B981] shrink-0" />
+                    <span>Multi-language web &amp; WhatsApp support</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <Check className="w-4 h-4 text-[#10B981] shrink-0" />
+                    <span>Live appointment &amp; order lookups</span>
+                  </li>
+                </ul>
+                <div className="mt-5 pt-4 border-t border-slate-800/70">
+                  <Link
+                    to="/live-translate"
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold btn-secondary-glass rounded-lg whitespace-nowrap hover:border-[#10B981]/50 hover:text-[#10B981] transition-colors"
+                  >
+                    <Languages className="w-4 h-4 text-[#10B981] shrink-0" />
+                    <span>Try Live Speech Translator</span>
+                  </Link>
+                </div>
               </div>
-              <div className="md:col-span-5 flex flex-wrap md:justify-end gap-3">
-                <Link
-                  to="/pricing"
-                  className="px-4 py-2.5 text-sm font-medium btn-secondary-glass rounded-lg whitespace-nowrap"
-                >
-                  View Retainer Plans
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => scrollToSection('consultation')}
-                  className="px-4 py-2.5 text-sm font-semibold btn-primary-glow rounded-lg whitespace-nowrap"
-                >
-                  Scope a Workflow
-                </button>
+            </MotionStaggerItem>
+
+            <MotionStaggerItem className="lg:col-span-3">
+              <div className="glass-card glass-card-hover rounded-xl p-8 grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
+                <div className="md:col-span-7">
+                  <h3 className="font-display text-xl font-semibold text-white">
+                    03. Custom AI Workflows &amp; Back-Office Orchestration
+                  </h3>
+                  <p className="mt-2.5 text-sm text-[#94A3B8] leading-relaxed">
+                    Automate PDF invoice parsing, compliance document audits, hospital lab report
+                    dispatch, and internal Slack reporting using reliable server-side webhook workers
+                    and structured database triggers.
+                  </p>
+                </div>
+                <div className="md:col-span-5 flex flex-wrap md:justify-end gap-3">
+                  <Link
+                    to="/pricing"
+                    className="px-4 py-2.5 text-sm font-medium btn-secondary-glass rounded-lg whitespace-nowrap"
+                  >
+                    View Retainer Plans
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('consultation')}
+                    className="px-4 py-2.5 text-sm font-semibold btn-primary-glow rounded-lg whitespace-nowrap"
+                  >
+                    Scope a Workflow
+                  </button>
+                </div>
               </div>
-            </div>
-          </div>
+            </MotionStaggerItem>
+          </MotionStaggerGrid>
         </div>
       </section>
 
       {/* 3. Dynamic SaaS Products Showcase */}
       <section id="products" className="border-t border-slate-800/70">
         <div className="max-w-7xl mx-auto px-6 py-20">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
+          <MotionReveal className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
             <div className="max-w-2xl">
               <p className="text-xs font-medium text-[#10B981] mb-2">
                 SaaS Venture Studio · {products.length} Platforms · 3 Plans Each
@@ -504,7 +574,7 @@ export function HomePage() {
                 Compare All SaaS Tiers →
               </Link>
             </div>
-          </div>
+          </MotionReveal>
 
           {loadingCatalog ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -516,14 +586,16 @@ export function HomePage() {
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+            <MotionStaggerGrid className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
               {[...products]
                 .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
                 .map((product) => (
-                <article
-                  key={product.id}
-                  className="glass-card-navy-gold rounded-xl overflow-hidden h-full flex flex-col justify-between"
-                >
+                <MotionStaggerItem key={product.id} className="h-full">
+                  <motion.article
+                    whileHover={{ y: -4 }}
+                    transition={SPRING_SNAPPY}
+                    className="glass-card-navy-gold rounded-xl overflow-hidden h-full flex flex-col justify-between"
+                  >
                   <div className="flex-1 flex flex-col">
                     <div className="aspect-[4/3] w-full overflow-hidden border-b border-[#FBBF24]/15">
                       <SafeImage
@@ -564,43 +636,62 @@ export function HomePage() {
                         {product.tagline}
                       </p>
 
-                      <div className="mt-4 pt-3 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
-                        {product.id === 'personal-ai-assistant' ? (
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="font-mono tabular-nums text-2xl font-bold text-[#FBBF24]">
-                              $49
-                            </span>
-                            <span className="text-xs font-medium text-[#94A3B8]">/mo</span>
+                      {(() => {
+                        const lifetimePrice = getProductLifetimePrice(product.id);
+                        return (
+                          <div className="mt-4 pt-3 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              {product.id === 'personal-ai-assistant' ? (
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="font-mono tabular-nums text-2xl font-bold text-[#FBBF24]">
+                                    $49
+                                  </span>
+                                  <span className="text-xs font-medium text-[#94A3B8]">/mo</span>
+                                </div>
+                              ) : product.id === 'growbiz-keyword-pro' ? (
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="font-mono tabular-nums text-sm font-bold text-[#FBBF24]">
+                                    Starts at $9/mo • 3 Plans Available
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="text-xs font-medium text-[#94A3B8]">From</span>
+                                  <span className="font-mono tabular-nums text-2xl font-bold text-[#FBBF24]">
+                                    ${product.startingPrice}
+                                  </span>
+                                  <span className="text-xs font-medium text-[#94A3B8]">/mo</span>
+                                </div>
+                              )}
+                              {lifetimePrice !== null && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenLifetime(product)}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#10B981]/10 hover:bg-[#10B981]/20 border border-[#10B981]/40 hover:border-[#FBBF24]/60 text-[11px] font-semibold text-[#10B981] hover:text-[#FCD34D] transition-colors whitespace-nowrap cursor-pointer"
+                                >
+                                  <span>One-Time / Lifetime:</span>
+                                  <span className="font-mono tabular-nums font-bold text-[#FBBF24]">
+                                    ${lifetimePrice}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                            {product.id === 'personal-ai-assistant' ? (
+                              <span className="text-[11px] font-medium text-[#10B981] whitespace-nowrap">
+                                14-Day Free Trial Included
+                              </span>
+                            ) : product.id === 'growbiz-keyword-pro' ? (
+                              <span className="text-[11px] font-medium text-[#10B981] whitespace-nowrap">
+                                14-Day Free Trial
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-medium text-[#10B981] whitespace-nowrap">
+                                {product.status === 'LIVE' ? '14-Day Free Trial' : 'Early access'}
+                              </span>
+                            )}
                           </div>
-                        ) : product.id === 'growbiz-keyword-pro' ? (
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="font-mono tabular-nums text-sm font-bold text-[#FBBF24]">
-                              Starts at $9/mo • 3 Plans Available
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-xs font-medium text-[#94A3B8]">From</span>
-                            <span className="font-mono tabular-nums text-2xl font-bold text-[#FBBF24]">
-                              ${product.startingPrice}
-                            </span>
-                            <span className="text-xs font-medium text-[#94A3B8]">/mo</span>
-                          </div>
-                        )}
-                        {product.id === 'personal-ai-assistant' ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/25 text-[11px] font-medium text-[#10B981] whitespace-nowrap">
-                            14-Day Free Trial Included
-                          </span>
-                        ) : product.id === 'growbiz-keyword-pro' ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/25 text-[11px] font-medium text-[#10B981] whitespace-nowrap">
-                            14-Day Free Trial
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/25 text-[11px] font-medium text-[#10B981] whitespace-nowrap">
-                            {product.status === 'LIVE' ? '14-Day Free Trial' : 'Early access'}
-                          </span>
-                        )}
-                      </div>
+                        );
+                      })()}
 
                       <ul className="mt-4 space-y-2 text-xs text-slate-300">
                         {product.highlights.slice(0, 3).map((item) => (
@@ -642,9 +733,10 @@ export function HomePage() {
                           : 'Subscribe'}
                     </button>
                   </div>
-                </article>
+                  </motion.article>
+                </MotionStaggerItem>
               ))}
-            </div>
+            </MotionStaggerGrid>
           )}
         </div>
       </section>
@@ -983,6 +1075,7 @@ export function HomePage() {
           ),
         ]}
         initialProduct={subscribeProduct}
+        initialCycle={subscribeCycle}
       />
 
       <KeywordProPricingModal

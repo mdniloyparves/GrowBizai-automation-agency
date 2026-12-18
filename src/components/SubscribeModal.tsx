@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, CheckCircle2, CreditCard, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { AirtmPaymentPanel } from './AirtmPaymentPanel';
+import { MOTION_EASE, SPRING_SNAPPY } from './MotionGraphics';
 import { useAuth } from '../context/AuthContext';
-import { getPlansForProduct } from '../data/catalogDefaults';
+import { getPlansForProduct, getProductLifetimePrice } from '../data/catalogDefaults';
 import {
   DISPOSABLE_EMAIL_ERROR_MESSAGE,
   TRIAL_USED_BLOCKED_MESSAGE,
@@ -134,8 +136,6 @@ export function SubscribeModal({
     };
   }, [isOpen, profile, selectedProductId, isAgencyMode]);
 
-  if (!isOpen) return null;
-
   const activeProduct = isAgencyMode
     ? null
     : (products.find((p) => p.id === selectedProductId) ?? defaultProduct);
@@ -149,13 +149,18 @@ export function SubscribeModal({
     availablePlans[0] ??
     defaultPlan;
 
+  const lifetimePrice = activeProduct ? getProductLifetimePrice(activeProduct.id) : null;
+  const isLifetime = billingCycle === 'LIFETIME' && lifetimePrice !== null;
+
   const pricePerMonth = activePlan
     ? billingCycle === 'YEARLY'
       ? activePlan.yearlyPrice
       : activePlan.monthlyPrice
     : activeProduct?.startingPrice ?? 19;
 
-  const canTrial = Boolean(activePlan && activePlan.trialDays > 0 && pricePerMonth > 0);
+  const effectiveUnitPrice = isLifetime ? lifetimePrice : pricePerMonth;
+
+  const canTrial = !isLifetime && Boolean(activePlan && activePlan.trialDays > 0 && pricePerMonth > 0);
   const effectiveCheckoutMode: CheckoutMode =
     trialBlockedReason || !canTrial ? 'AIRTM' : checkoutMode;
 
@@ -217,13 +222,25 @@ export function SubscribeModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="subscribe-modal-title"
-    >
-      <div className="w-full max-w-2xl glass-modal bg-[#060B19] text-slate-100 rounded-xl overflow-hidden my-auto max-h-[92vh] flex flex-col">
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: MOTION_EASE }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="subscribe-modal-title"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 10 }}
+            transition={SPRING_SNAPPY}
+            className="w-full max-w-2xl glass-modal bg-[#060B19] text-slate-100 rounded-xl overflow-hidden my-auto max-h-[92vh] flex flex-col"
+          >
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 shrink-0">
           <div>
             <h2 id="subscribe-modal-title" className="font-display text-lg font-semibold text-white">
@@ -386,20 +403,36 @@ export function SubscribeModal({
                     htmlFor="sub-plan"
                     className="block text-xs font-semibold tracking-wide text-[#FCD34D] mb-1.5"
                   >
-                    {isAgencyMode ? 'Retainer Tier' : 'Subscription Tier (3 Plans)'}
+                    {isAgencyMode
+                      ? 'Retainer Tier'
+                      : isLifetime
+                        ? 'License Type'
+                        : 'Subscription Tier (3 Plans)'}
                   </label>
-                  <select
-                    id="sub-plan"
-                    value={activePlan?.id ?? ''}
-                    onChange={(e) => setSelectedPlanId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm input-obsidian rounded-lg border-[#FBBF24]/35 focus:border-[#FBBF24]"
-                  >
-                    {availablePlans.map((plan) => (
-                      <option key={plan.id} value={plan.id}>
-                        {plan.name} (${billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice}/mo)
-                      </option>
-                    ))}
-                  </select>
+                  {isLifetime ? (
+                    <div
+                      id="sub-plan"
+                      className="w-full px-3.5 py-2.5 text-sm input-obsidian rounded-lg border-[#10B981]/45 text-white flex items-center justify-between"
+                    >
+                      <span>One-Time / Lifetime License</span>
+                      <span className="font-mono tabular-nums font-bold text-[#FBBF24]">
+                        ${lifetimePrice.toLocaleString()}
+                      </span>
+                    </div>
+                  ) : (
+                    <select
+                      id="sub-plan"
+                      value={activePlan?.id ?? ''}
+                      onChange={(e) => setSelectedPlanId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm input-obsidian rounded-lg border-[#FBBF24]/35 focus:border-[#FBBF24]"
+                    >
+                      {availablePlans.map((plan) => (
+                        <option key={plan.id} value={plan.id}>
+                          {plan.name} (${billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice}/mo)
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
 
@@ -408,41 +441,71 @@ export function SubscribeModal({
                   <span className="block text-xs font-medium text-slate-200 mb-1.5">
                     Billing Cadence
                   </span>
-                  <div className="grid grid-cols-2 gap-2 p-1 bg-[#051028]/85 border border-slate-800 rounded-lg">
+                  <div
+                    className={`grid ${
+                      lifetimePrice !== null ? 'grid-cols-3' : 'grid-cols-2'
+                    } gap-1.5 p-1 bg-[#051028]/85 border border-slate-800 rounded-lg`}
+                  >
                     <button
                       type="button"
                       onClick={() => setBillingCycle('MONTHLY')}
-                      className={`py-2 text-xs font-medium rounded-md transition-all ${
+                      className={`py-2 px-2 text-xs font-medium rounded-md transition-all whitespace-nowrap ${
                         billingCycle === 'MONTHLY'
                           ? 'btn-primary-glow'
                           : 'text-[#94A3B8] hover:text-white'
                       }`}
                     >
-                      Monthly Billing
+                      Monthly
                     </button>
                     <button
                       type="button"
                       onClick={() => setBillingCycle('YEARLY')}
-                      className={`py-2 text-xs font-medium rounded-md transition-all ${
+                      className={`py-2 px-2 text-xs font-medium rounded-md transition-all whitespace-nowrap ${
                         billingCycle === 'YEARLY'
                           ? 'btn-primary-glow'
                           : 'text-[#94A3B8] hover:text-white'
                       }`}
                     >
-                      Yearly Billing (-20%)
+                      Yearly (-20%)
                     </button>
+                    {lifetimePrice !== null && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBillingCycle('LIFETIME');
+                          setCheckoutMode('AIRTM');
+                        }}
+                        className={`py-2 px-2 text-xs font-medium rounded-md transition-all whitespace-nowrap ${
+                          isLifetime
+                            ? 'btn-gold-glow'
+                            : 'text-[#94A3B8] hover:text-white'
+                        }`}
+                      >
+                        One-Time (${lifetimePrice})
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 <div className="sm:text-right px-3.5 py-2 rounded-lg bg-[#060B19] border border-slate-800/80">
-                  <span className="block text-[11px] text-[#94A3B8]">Plan Rate</span>
-                  <span className="font-mono tabular-nums text-base font-bold text-[#FBBF24]">
-                    ${pricePerMonth.toLocaleString()}/mo USD
+                  <span className="block text-[11px] text-[#94A3B8]">
+                    {isLifetime ? 'One-Time / Lifetime' : 'Plan Rate'}
                   </span>
-                  {activeProduct?.id === 'personal-ai-assistant' && (
+                  <span className="font-mono tabular-nums text-base font-bold text-[#FBBF24]">
+                    {isLifetime
+                      ? `$${lifetimePrice.toLocaleString()} USD`
+                      : `$${pricePerMonth.toLocaleString()}/mo USD`}
+                  </span>
+                  {isLifetime ? (
                     <span className="block text-[10px] text-[#10B981] font-medium">
-                      $49 /mo · 14-Day Free Trial Included
+                      Single one-time payment · Lifetime access
                     </span>
+                  ) : (
+                    activeProduct?.id === 'personal-ai-assistant' && (
+                      <span className="block text-[10px] text-[#10B981] font-medium">
+                        $49 /mo · 14-Day Free Trial Included
+                      </span>
+                    )
                   )}
                 </div>
               </div>
@@ -495,16 +558,22 @@ export function SubscribeModal({
                   productId={activeProduct ? activeProduct.id : 'agency-retainer'}
                   productName={activeProduct ? activeProduct.name : 'GrowBizAI Agency Retainer'}
                   appUrl={activeProduct ? activeProduct.appUrl : '/service'}
-                  planId={activePlan?.id ?? 'default-plan'}
-                  planName={activePlan?.name ?? 'Standard Plan'}
-                  billingCycle={billingCycle}
-                  unitMonthlyPrice={pricePerMonth}
-                  trialDays={activePlan?.trialDays ?? 0}
+                  planId={
+                    isLifetime
+                      ? `${activeProduct?.id ?? 'saas'}-lifetime`
+                      : (activePlan?.id ?? 'default-plan')
+                  }
+                  planName={
+                    isLifetime ? 'One-Time / Lifetime' : (activePlan?.name ?? 'Standard Plan')
+                  }
+                  billingCycle={isLifetime ? 'LIFETIME' : billingCycle}
+                  unitMonthlyPrice={effectiveUnitPrice}
+                  trialDays={isLifetime ? 0 : (activePlan?.trialDays ?? 0)}
                   companyName={companyName}
                   onCompanyNameChange={setCompanyName}
                   showCompanyField
                   compact
-                  forcePaidOnly={Boolean(trialBlockedReason)}
+                  forcePaidOnly={isLifetime || Boolean(trialBlockedReason)}
                   hideTrialSwitch={canTrial}
                   externalTrialBlockedReason={trialBlockedReason}
                   onSubmitted={(res) => setAirtmSuccess(res)}
@@ -591,7 +660,9 @@ export function SubscribeModal({
             </>
           )}
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

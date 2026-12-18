@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Bot, Check, Copy, CreditCard, Search, Shield } from 'lucide-react';
 import { AirtmPaymentPanel } from '../components/AirtmPaymentPanel';
 import { KeywordProPricingModal } from '../components/KeywordProPricingModal';
+import {
+  AmbientGridBackdrop,
+  MOTION_EASE,
+  MotionReveal,
+  SPRING_SNAPPY,
+} from '../components/MotionGraphics';
 import { SubscribeModal } from '../components/SubscribeModal';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -198,16 +205,10 @@ export function PricingPage() {
 
   return (
     <div className="relative overflow-hidden">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 -z-10 overflow-hidden h-[420px]"
-      >
-        <div className="absolute -top-32 left-1/3 w-[480px] h-[480px] rounded-full bg-[#10B981]/[0.10] blur-[120px]" />
-        <div className="absolute -top-24 right-1/4 w-[380px] h-[380px] rounded-full bg-[#FBBF24]/[0.08] blur-[120px]" />
-      </div>
+      <AmbientGridBackdrop />
 
       <div className="max-w-7xl mx-auto px-6 py-16">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-10 border-b border-slate-800/70">
+        <MotionReveal className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-10 border-b border-slate-800/70">
           <div className="max-w-2xl">
             <p className="text-xs font-medium text-[#10B981] mb-2">
               Global USD Pricing · 3 Subscription Plans Per Product
@@ -235,35 +236,38 @@ export function PricingPage() {
                 role="group"
                 aria-label="Billing interval"
               >
-                <button
-                  type="button"
-                  onClick={() => setBillingCycle('MONTHLY')}
-                  className={`px-4 py-2 text-xs font-semibold rounded-md transition-all whitespace-nowrap ${
-                    billingCycle === 'MONTHLY'
-                      ? 'btn-primary-glow'
-                      : 'text-[#94A3B8] hover:text-white'
-                  }`}
-                >
-                  Monthly
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingCycle('YEARLY')}
-                  className={`px-4 py-2 text-xs font-semibold rounded-md transition-all whitespace-nowrap ${
-                    billingCycle === 'YEARLY'
-                      ? 'btn-primary-glow'
-                      : 'text-[#94A3B8] hover:text-white'
-                  }`}
-                >
-                  Yearly
-                </button>
+                {(['MONTHLY', 'YEARLY'] as const).map((cycle) => {
+                  const active = billingCycle === cycle;
+                  return (
+                    <button
+                      key={cycle}
+                      type="button"
+                      onClick={() => setBillingCycle(cycle)}
+                      className={`relative px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                        active ? 'text-[#060B19]' : 'text-[#94A3B8] hover:text-white'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="pricing-billing-toggle"
+                          transition={SPRING_SNAPPY}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-md btn-primary-glow"
+                        />
+                      )}
+                      <span className="relative z-10">
+                        {cycle === 'MONTHLY' ? 'Monthly' : 'Yearly'}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
             <span className="text-xs text-[#10B981] font-medium">
               Save up to 20% on annual commitments
             </span>
           </div>
-        </div>
+        </MotionReveal>
 
         {/* Payment Methods Banner (AirTM, bKash & Nagad) */}
         <div className="mt-6 rounded-xl bg-[#091229]/90 border border-[#FBBF24]/35 px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -324,7 +328,7 @@ export function PricingPage() {
                   {activeProduct.name} — 3 Subscription Plans
                 </h2>
                 {activeProduct.id === 'personal-ai-assistant' && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/25 text-xs font-medium text-[#10B981]">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#10B981]">
                     <span className="font-mono font-semibold text-[#FBBF24]">$49 /mo</span>
                     <span aria-hidden="true">·</span>
                     <span>14-Day Free Trial Included</span>
@@ -333,8 +337,8 @@ export function PricingPage() {
                 {(activeProduct.id === 'coachpulse-ai' ||
                   activeProduct.id === 'voxflow-ai' ||
                   activeProduct.id === 'growbiz-keyword-pro') && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/25 text-xs font-semibold text-[#10B981]">
-                    14-Day Free Trial
+                  <span className="text-xs font-semibold text-[#10B981]">
+                    · 14-Day Free Trial
                   </span>
                 )}
               </div>
@@ -368,13 +372,21 @@ export function PricingPage() {
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => handleSelectProduct(prod.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                  className={`relative px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
                     isSelected
-                      ? 'bg-[#10B981]/15 border-[#10B981] text-white'
+                      ? 'border-transparent text-white'
                       : 'bg-[#091229]/60 border-slate-800 text-[#94A3B8] hover:text-white hover:border-slate-600'
                   }`}
                 >
-                  {prod.name}
+                  {isSelected && (
+                    <motion.span
+                      layoutId="pricing-product-tab"
+                      transition={SPRING_SNAPPY}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-md bg-[#10B981]/15 border border-[#10B981]"
+                    />
+                  )}
+                  <span className="relative z-10">{prod.name}</span>
                 </button>
               );
             })}
@@ -387,32 +399,40 @@ export function PricingPage() {
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
-              {activeProductPlans.map((plan) => {
-                const unitPrice =
-                  billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice;
-                return (
-                  <div
-                    key={plan.id}
-                    className={`rounded-xl p-7 flex flex-col justify-between ${
-                      plan.isPopular ? 'glass-card-popular' : 'glass-card glass-card-hover'
-                    }`}
-                  >
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={`${activeProduct.id}-${billingCycle}`}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.22, ease: MOTION_EASE }}
+                className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch"
+              >
+                {activeProductPlans.map((plan) => {
+                  const unitPrice =
+                    billingCycle === 'YEARLY' ? plan.yearlyPrice : plan.monthlyPrice;
+                  return (
+                    <motion.div
+                      key={plan.id}
+                      whileHover={{ y: -4 }}
+                      transition={SPRING_SNAPPY}
+                      className={`rounded-xl p-7 flex flex-col justify-between ${
+                        plan.isPopular ? 'glass-card-popular' : 'glass-card glass-card-hover'
+                      }`}
+                    >
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="font-display text-lg font-semibold text-white">
                           {plan.name}
                         </h3>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold whitespace-nowrap">
                           {(activeProduct.id === 'coachpulse-ai' ||
                             activeProduct.id === 'voxflow-ai' ||
                             activeProduct.id === 'growbiz-keyword-pro') && (
-                            <span className="text-[11px] font-semibold text-[#10B981] bg-[#10B981]/10 border border-[#10B981]/30 px-2 py-0.5 rounded-md whitespace-nowrap">
-                              14-Day Free Trial
-                            </span>
+                            <span className="text-[#10B981]">14-Day Free Trial</span>
                           )}
                           {plan.isPopular && (
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#FBBF24] bg-[#FBBF24]/10 border border-[#FBBF24]/30 px-2.5 py-0.5 rounded-md whitespace-nowrap">
+                            <span className="uppercase tracking-wider text-[#FBBF24]">
                               Most Popular
                             </span>
                           )}
@@ -463,10 +483,11 @@ export function PricingPage() {
                             : 'Subscribe Now'}
                       </button>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                    </motion.div>
+                  );
+                })}
+              </motion.div>
+            </AnimatePresence>
           )}
 
           {/* Direct AirTM Subscription Confirmation Section */}
@@ -592,7 +613,7 @@ export function PricingPage() {
                           <div className="font-display font-semibold text-white">{prod.name}</div>
                           <div className="text-xs text-[#94A3B8] mt-0.5">{prod.category}</div>
                           {prod.id === 'personal-ai-assistant' && (
-                            <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#10B981]/10 border border-[#10B981]/25 text-[10px] font-medium text-[#10B981]">
+                            <div className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#10B981]">
                               <span className="font-mono text-[#FBBF24]">$49 /mo</span>
                               <span>· 14-Day Free Trial Included</span>
                             </div>
@@ -733,11 +754,11 @@ export function PricingPage() {
                         {aiPlan.name}
                       </h3>
                       {isCurrentTier ? (
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#10B981] bg-[#10B981]/10 border border-[#10B981]/40 px-2.5 py-0.5 rounded-md">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#10B981]">
                           Current Tier
                         </span>
                       ) : aiPlan.isPopular ? (
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#FBBF24] bg-[#FBBF24]/10 border border-[#FBBF24]/30 px-2.5 py-0.5 rounded-md">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#FBBF24]">
                           Recommended
                         </span>
                       ) : (

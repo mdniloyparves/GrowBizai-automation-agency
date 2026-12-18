@@ -1,7 +1,7 @@
 export type UserRole = 'CLIENT' | 'ADMIN';
 export type ProductStatus = 'LIVE' | 'COMING_SOON';
 export type PlanCategory = 'SAAS' | 'AGENCY';
-export type BillingCycle = 'MONTHLY' | 'YEARLY';
+export type BillingCycle = 'MONTHLY' | 'YEARLY' | 'LIFETIME';
 export type SubscriptionStatus =
   | 'PENDING'
   | 'TRIAL'
@@ -15,6 +15,16 @@ export type PaymentMethod = GatewayPaymentMethod | 'FREE_TRIAL';
 export type LeadStatus = 'NEW' | 'CONTACTED' | 'CLOSED';
 export type AIPlanTier = 'Free' | 'Pro' | 'AgencyClient';
 export type AssistantSender = 'user' | 'ai';
+export type RoiPlanId = 'saas-starter' | 'growth-suite' | 'agency-sprint';
+export type CrmSyncSource = 'roi_calculator' | 'consultation' | 'admin_sync';
+export type CrmTargetOutcomeStatus = 'synced' | 'not_configured' | 'error' | 'skipped';
+export type WebhookEventType =
+  | 'saas.purchase.submitted'
+  | 'saas.purchase.verified'
+  | 'saas.trial.started'
+  | 'lead.created'
+  | 'lead.crm_synced';
+export type WebhookDeliveryStatus = 'delivered' | 'failed';
 
 export const SCHEMA_LIMITS = {
   ID_MAX: 128,
@@ -47,6 +57,13 @@ export const SCHEMA_LIMITS = {
   AI_MESSAGE_TEXT_MAX: 15000,
   AIRTM_TX_MAX: 120,
   ADMIN_NOTES_MAX: 500,
+  ROI_TITLE_MAX: 120,
+  ROI_NOTES_MAX: 500,
+  WEBHOOK_NAME_MAX: 100,
+  WEBHOOK_URL_MAX: 300,
+  WEBHOOK_SECRET_MAX: 160,
+  WEBHOOK_PAYLOAD_PREVIEW_MAX: 4000,
+  WEBHOOK_ERROR_MAX: 400,
 } as const;
 
 export interface UserProfile {
@@ -223,3 +240,77 @@ export interface UserAIQuota {
   updated_at: Date;
 }
 
+export interface RoiReportRecord {
+  id: string;
+  userId: string;
+  userEmail: string;
+  title: string;
+  presetId: string;
+  presetLabel: string;
+  planId: RoiPlanId;
+  planLabel: string;
+  planMonthlyCost: number;
+  teamSize: number;
+  weeklyHoursPerPerson: number;
+  hourlyRate: number;
+  automationPct: number;
+  manualMonthlyHours: number;
+  manualMonthlyCost: number;
+  hoursSavedMonthly: number;
+  grossMonthlySavings: number;
+  netMonthlySavings: number;
+  annualNetSavings: number;
+  paybackDays: number;
+  roiPercent: number;
+  notes?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface CrmSyncLogRecord {
+  id: string;
+  source: CrmSyncSource;
+  contactEmail: string;
+  contactName: string;
+  company?: string;
+  serviceInterest: string;
+  budgetRange: string;
+  hubspotStatus: CrmTargetOutcomeStatus;
+  salesforceStatus: CrmTargetOutcomeStatus;
+  hubspotRecordId?: string;
+  salesforceRecordId?: string;
+  projectedNetMonthlySavings?: number;
+  summaryMessage: string;
+  createdAt: Date;
+}
+
+export interface WebhookEndpointRecord {
+  id: string;
+  name: string;
+  url: string;
+  events: WebhookEventType[];
+  isActive: boolean;
+  maskedSecret: string;
+  signingSecret: string;
+  lastStatusCode?: number;
+  lastTriggeredAt?: Date;
+  successCount: number;
+  failureCount: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface WebhookDeliveryRecord {
+  id: string;
+  endpointId: string;
+  endpointName: string;
+  endpointUrl: string;
+  eventType: WebhookEventType;
+  status: WebhookDeliveryStatus;
+  httpStatus?: number;
+  durationMs?: number;
+  payloadPreview: string;
+  errorMessage?: string;
+  isTest: boolean;
+  createdAt: Date;
+}

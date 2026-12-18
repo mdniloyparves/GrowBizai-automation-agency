@@ -1,3 +1,6 @@
+import { recordCrmSyncLog } from './firestoreService';
+import type { RoiPlanId } from '../types/domain';
+
 export type CrmTarget = 'hubspot' | 'salesforce';
 
 export interface CrmProviderStatus {
@@ -19,6 +22,7 @@ export interface CrmTargetOutcome {
 export interface CrmSyncRequest {
   source: 'roi_calculator' | 'consultation' | 'admin_sync';
   targets: CrmTarget[];
+  projectedNetMonthlySavings?: number;
   contact: {
     email: string;
     name?: string;
@@ -38,12 +42,69 @@ export interface CrmSyncRequest {
 }
 
 export interface CrmSyncResponse {
+  syncId?: string;
   syncedAt: string;
   results: Partial<Record<CrmTarget, CrmTargetOutcome>>;
   crmPayloads: {
     hubspot: Record<string, string>;
     salesforce: Record<string, string>;
   };
+}
+
+export interface CrmAnalyticsEvent {
+  syncId: string;
+  syncedAt: string;
+  source: 'roi_calculator' | 'consultation' | 'admin_sync';
+  maskedEmail: string;
+  company: string;
+  serviceInterest: string;
+  targets: CrmTarget[];
+  hubspotStatus: 'synced' | 'not_configured' | 'error' | 'skipped';
+  salesforceStatus: 'synced' | 'not_configured' | 'error' | 'skipped';
+  projectedNetMonthlySavings: number | null;
+}
+
+export interface CrmAnalyticsResponse {
+  generatedAt: string;
+  providers: CrmStatusResponse;
+  totalSyncs: number;
+  byProvider: {
+    hubspot: { synced: number; not_configured: number; error: number };
+    salesforce: { synced: number; not_configured: number; error: number };
+  };
+  bySource: {
+    roi_calculator: number;
+    consultation: number;
+    admin_sync: number;
+  };
+  projectedMonthlyPipelineUsd: number;
+  recentEvents: CrmAnalyticsEvent[];
+}
+
+export interface RoiProjectionMonthPoint {
+  month: number;
+  monthLabel: string;
+  cumulativeManualCost: number;
+  cumulativeAutomatedCost: number;
+  cumulativeGrossSavings: number;
+  cumulativeNetSavings: number;
+  monthlyNetSavings: number;
+}
+
+export interface RoiProjectionSeriesResponse {
+  planId: RoiPlanId;
+  planLabel: string;
+  planMonthlyCost: number;
+  manualMonthlyHours: number;
+  manualMonthlyCost: number;
+  hoursSavedMonthly: number;
+  grossMonthlySavings: number;
+  netMonthlySavings: number;
+  annualNetSavings: number;
+  paybackDays: number;
+  breakEvenMonth: number | null;
+  roiPercent: number;
+  series: RoiProjectionMonthPoint[];
 }
 
 export async function fetchCrmStatus(): Promise<CrmStatusResponse> {
@@ -64,6 +125,36 @@ export async function fetchCrmStatus(): Promise<CrmStatusResponse> {
   }
 }
 
+export async function fetchCrmAnalytics(): Promise<CrmAnalyticsResponse | null> {
+  try {
+    const res = await fetch('/api/crm/analytics');
+    if (!res.ok) return null;
+    return (await res.json()) as CrmAnalyticsResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchRoiProjectionSeries(params: {
+  teamSize: number;
+  weeklyHoursPerPerson: number;
+  hourlyRate: number;
+  automationPct: number;
+  planId: RoiPlanId;
+}): Promise<RoiProjectionSeriesResponse | null> {
+  try {
+    const res = await fetch('/api/roi/projection-series', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as RoiProjectionSeriesResponse;
+  } catch {
+    return null;
+  }
+}
+
 export async function syncLeadToCrms(payload: CrmSyncRequest): Promise<CrmSyncResponse> {
   const res = await fetch('/api/crm/sync', {
     method: 'POST',
@@ -74,6 +165,32 @@ export async function syncLeadToCrms(payload: CrmSyncRequest): Promise<CrmSyncRe
   if (!res.ok) {
     throw new Error(data.error || 'Unable to sync lead to CRM.');
   }
+
+  const summaryParts = [
+    data.results.hubspot ? `HubSpot: ${data.results.hubspot.status}` : null,
+    data.results.salesforce ? `Salesforce: ${data.results.salesforce.status}` : null,
+  ].filter(Boolean);
+
+  void recordCrmSyncLog({
+    id: data.syncId,
+    source: payload.source,
+    contactEmail: payload.contact.email,
+    contactName:
+      payload.contact.name?.trim() ||
+      payload.contact.email.split('@')[0] ||
+      'Prospect',
+    company: payload.contact.company,
+    serviceInterest: payload.contact.serviceInterest || 'AI Automation',
+    budgetRange: payload.contact.budgetRange || 'Custom Scope',
+    hubspotStatus: data.results.hubspot?.status ?? 'skipped',
+    salesforceStatus: data.results.salesforce?.status ?? 'skipped',
+    hubspotRecordId: data.results.hubspot?.recordId,
+    salesforceRecordId: data.results.salesforce?.recordId,
+    projectedNetMonthlySavings: payload.projectedNetMonthlySavings,
+    summaryMessage:
+      summaryParts.join(' · ') || 'CRM sync request completed.',
+  }).catch(() => undefined);
+
   return data;
 }
 

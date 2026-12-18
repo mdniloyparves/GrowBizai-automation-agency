@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { motion } from 'motion/react';
+import { MOTION_EASE } from './MotionGraphics';
 import {
   Activity,
   AlertTriangle,
@@ -346,7 +348,10 @@ export function ProductDemoModal({
   }));
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.24, ease: MOTION_EASE }}
       className="fixed inset-0 z-50 bg-[#060B19] text-slate-100 flex flex-col overflow-hidden"
       role="dialog"
       aria-modal="true"
@@ -390,9 +395,9 @@ export function ProductDemoModal({
 
         <div className="flex items-center gap-2.5 shrink-0">
           {!isLockedExpired && trialDaysLeft !== null && (
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-xs font-semibold text-cyan-200 whitespace-nowrap">
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-300 whitespace-nowrap">
               <Clock className="w-3.5 h-3.5 shrink-0" />
-              {trialDaysLeft} {trialDaysLeft === 1 ? 'day' : 'days'} left in your free trial
+              {trialDaysLeft} {trialDaysLeft === 1 ? 'day' : 'days'} left in trial
             </span>
           )}
           <button
@@ -1168,6 +1173,6 @@ export function ProductDemoModal({
         </main>
       </div>
       )}
-    </div>
+    </motion.div>
   );
 }

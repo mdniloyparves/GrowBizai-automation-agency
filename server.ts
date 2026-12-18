@@ -1,7 +1,10 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Modality, Type, type LiveServerMessage } from '@google/genai';
@@ -2112,6 +2115,29 @@ async function startServer(): Promise<void> {
     return { firstName, lastName };
   }
 
+  interface CrmServerAuditEntry {
+    syncId: string;
+    syncedAt: string;
+    source: 'roi_calculator' | 'consultation' | 'admin_sync';
+    maskedEmail: string;
+    company: string;
+    serviceInterest: string;
+    targets: Array<'hubspot' | 'salesforce'>;
+    hubspotStatus: 'synced' | 'not_configured' | 'error' | 'skipped';
+    salesforceStatus: 'synced' | 'not_configured' | 'error' | 'skipped';
+    projectedNetMonthlySavings: number | null;
+  }
+
+  const CRM_AUDIT_LIMIT = 200;
+  const crmServerAuditLog: CrmServerAuditEntry[] = [];
+
+  function maskEmailAddress(email: string): string {
+    const [local = '', domain = ''] = email.trim().split('@');
+    if (!domain) return '***';
+    const prefix = local.slice(0, Math.min(2, local.length));
+    return `${prefix}***@${domain}`;
+  }
+
   app.get('/api/crm/status', (_req: Request, res: Response) => {
     const hubspotToken = (process.env.HUBSPOT_ACCESS_TOKEN ?? '').trim();
     const sfToken = (process.env.SALESFORCE_ACCESS_TOKEN ?? '').trim();
@@ -2132,6 +2158,145 @@ async function startServer(): Promise<void> {
       },
     });
   });
+
+  app.get('/api/crm/analytics', (_req: Request, res: Response) => {
+    const hubspotToken = (process.env.HUBSPOT_ACCESS_TOKEN ?? '').trim();
+    const sfToken = (process.env.SALESFORCE_ACCESS_TOKEN ?? '').trim();
+    const sfInstance = (process.env.SALESFORCE_INSTANCE_URL ?? '').trim();
+    const sfWebhook = (process.env.SALESFORCE_WEBHOOK_URL ?? '').trim();
+    const sfRestReady = Boolean(sfToken && sfInstance && isSafeSalesforceInstanceUrl(sfInstance));
+    const sfWebhookReady = Boolean(sfWebhook && isSafeHttpsWebhookUrl(sfWebhook));
+
+    const byProvider = {
+      hubspot: { synced: 0, not_configured: 0, error: 0 },
+      salesforce: { synced: 0, not_configured: 0, error: 0 },
+    };
+    const bySource = {
+      roi_calculator: 0,
+      consultation: 0,
+      admin_sync: 0,
+    };
+    let projectedMonthlyPipelineUsd = 0;
+
+    for (const entry of crmServerAuditLog) {
+      bySource[entry.source] += 1;
+      if (entry.hubspotStatus === 'synced') byProvider.hubspot.synced += 1;
+      else if (entry.hubspotStatus === 'not_configured') byProvider.hubspot.not_configured += 1;
+      else if (entry.hubspotStatus === 'error') byProvider.hubspot.error += 1;
+
+      if (entry.salesforceStatus === 'synced') byProvider.salesforce.synced += 1;
+      else if (entry.salesforceStatus === 'not_configured') byProvider.salesforce.not_configured += 1;
+      else if (entry.salesforceStatus === 'error') byProvider.salesforce.error += 1;
+
+      if (typeof entry.projectedNetMonthlySavings === 'number' && entry.projectedNetMonthlySavings > 0) {
+        projectedMonthlyPipelineUsd += entry.projectedNetMonthlySavings;
+      }
+    }
+
+    res.json({
+      generatedAt: new Date().toISOString(),
+      providers: {
+        hubspot: {
+          configured: Boolean(hubspotToken),
+          mode: hubspotToken ? 'rest' : 'unconfigured',
+        },
+        salesforce: {
+          configured: sfRestReady || sfWebhookReady,
+          mode: sfRestReady ? 'rest' : sfWebhookReady ? 'webhook' : 'unconfigured',
+        },
+      },
+      totalSyncs: crmServerAuditLog.length,
+      byProvider,
+      bySource,
+      projectedMonthlyPipelineUsd,
+      recentEvents: crmServerAuditLog.slice(0, 20),
+    });
+  });
+
+  app.post(
+    '/api/roi/projection-series',
+    express.json({ limit: '32kb' }),
+    (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as {
+        teamSize?: unknown;
+        weeklyHoursPerPerson?: unknown;
+        hourlyRate?: unknown;
+        automationPct?: unknown;
+        planId?: unknown;
+      };
+
+      const clampInt = (val: unknown, min: number, max: number, fallback: number): number => {
+        const num = Number(val);
+        if (!Number.isFinite(num)) return fallback;
+        return Math.min(max, Math.max(min, Math.round(num)));
+      };
+
+      const planId =
+        typeof body.planId === 'string' && Object.prototype.hasOwnProperty.call(ROI_PLAN_OPTIONS, body.planId)
+          ? body.planId
+          : 'saas-starter';
+      const selectedPlan = ROI_PLAN_OPTIONS[planId];
+
+      const teamSize = clampInt(body.teamSize, 1, 50, 4);
+      const weeklyHoursPerPerson = clampInt(body.weeklyHoursPerPerson, 2, 40, 14);
+      const hourlyRate = clampInt(body.hourlyRate, 10, 120, 28);
+      const automationPct = clampInt(body.automationPct, 50, 90, 80);
+
+      const manualMonthlyHours = Math.round(teamSize * weeklyHoursPerPerson * 4.33);
+      const manualMonthlyCost = Math.round(manualMonthlyHours * hourlyRate);
+      const hoursSavedMonthly = Math.round(manualMonthlyHours * (automationPct / 100));
+      const grossMonthlySavings = Math.round(hoursSavedMonthly * hourlyRate);
+      const remainingManualCost = Math.max(0, manualMonthlyCost - grossMonthlySavings);
+      const automatedMonthlyCost = remainingManualCost + selectedPlan.monthlyCost;
+      const netMonthlySavings = grossMonthlySavings - selectedPlan.monthlyCost;
+      const annualNetSavings = netMonthlySavings * 12;
+      const paybackDays =
+        grossMonthlySavings > 0
+          ? Math.max(1, Math.round((selectedPlan.monthlyCost / grossMonthlySavings) * 30))
+          : 0;
+      const roiPercent =
+        selectedPlan.monthlyCost > 0
+          ? Math.round(((grossMonthlySavings - selectedPlan.monthlyCost) / selectedPlan.monthlyCost) * 100)
+          : 0;
+
+      let breakEvenMonth: number | null = null;
+      const series = Array.from({ length: 12 }, (_, idx) => {
+        const month = idx + 1;
+        const cumulativeManualCost = manualMonthlyCost * month;
+        const cumulativeAutomatedCost = automatedMonthlyCost * month;
+        const cumulativeGrossSavings = grossMonthlySavings * month;
+        const cumulativeNetSavings = netMonthlySavings * month;
+        if (breakEvenMonth === null && cumulativeNetSavings > 0) {
+          breakEvenMonth = month;
+        }
+        return {
+          month,
+          monthLabel: `M${month}`,
+          cumulativeManualCost,
+          cumulativeAutomatedCost,
+          cumulativeGrossSavings,
+          cumulativeNetSavings,
+          monthlyNetSavings: netMonthlySavings,
+        };
+      });
+
+      res.json({
+        planId,
+        planLabel: selectedPlan.label,
+        planMonthlyCost: selectedPlan.monthlyCost,
+        manualMonthlyHours,
+        manualMonthlyCost,
+        hoursSavedMonthly,
+        grossMonthlySavings,
+        netMonthlySavings,
+        annualNetSavings,
+        paybackDays,
+        breakEvenMonth,
+        roiPercent,
+        series,
+      });
+    },
+  );
 
   app.post(
     '/api/crm/sync',
@@ -2523,14 +2688,835 @@ async function startServer(): Promise<void> {
         }),
       );
 
+      const syncId = `crm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const syncedAt = new Date().toISOString();
+      crmServerAuditLog.unshift({
+        syncId,
+        syncedAt,
+        source,
+        maskedEmail: maskEmailAddress(email),
+        company,
+        serviceInterest,
+        targets,
+        hubspotStatus: results.hubspot?.status ?? 'skipped',
+        salesforceStatus: results.salesforce?.status ?? 'skipped',
+        projectedNetMonthlySavings: computedRoi ? computedRoi.netMonthlySavings : null,
+      });
+      if (crmServerAuditLog.length > CRM_AUDIT_LIMIT) {
+        crmServerAuditLog.length = CRM_AUDIT_LIMIT;
+      }
+
+      void dispatchWebhookEvent('lead.crm_synced', {
+        syncId,
+        syncedAt,
+        source,
+        contact: {
+          email,
+          name: rawName || [firstName, lastName].filter(Boolean).join(' ').trim() || 'Prospect',
+          company,
+          serviceInterest,
+          budgetRange,
+        },
+        targets,
+        results,
+        ...(computedRoi ? { roiSummary: computedRoi } : {}),
+      }).catch(() => undefined);
+
       res.json({
-        syncedAt: new Date().toISOString(),
+        syncId,
+        syncedAt,
         results,
         crmPayloads: {
           hubspot: hubspotContactProperties,
           salesforce: salesforceLeadFields,
         },
       });
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // Outbound Webhooks Engine (HMAC-SHA256 Signed + SSRF DNS Guard)
+  // ---------------------------------------------------------------------------
+  type ServerWebhookEventType =
+    | 'saas.purchase.submitted'
+    | 'saas.purchase.verified'
+    | 'saas.trial.started'
+    | 'lead.created'
+    | 'lead.crm_synced';
+
+  const SUPPORTED_WEBHOOK_EVENTS: ServerWebhookEventType[] = [
+    'saas.purchase.submitted',
+    'saas.purchase.verified',
+    'saas.trial.started',
+    'lead.created',
+    'lead.crm_synced',
+  ];
+
+  const VALID_WEBHOOK_EVENT_SET = new Set<string>(SUPPORTED_WEBHOOK_EVENTS);
+  const SUPER_ADMIN_EMAIL = 'niloyparves69@gmail.com';
+
+  interface ServerWebhookEndpoint {
+    id: string;
+    name: string;
+    url: string;
+    events: ServerWebhookEventType[];
+    isActive: boolean;
+    maskedSecret: string;
+    signingSecret: string;
+    lastStatusCode?: number;
+    lastTriggeredAt?: string;
+    successCount: number;
+    failureCount: number;
+    source: 'firestore_sync' | 'env';
+  }
+
+  interface ServerWebhookDelivery {
+    id: string;
+    endpointId: string;
+    endpointName: string;
+    endpointUrl: string;
+    eventType: ServerWebhookEventType;
+    status: 'delivered' | 'failed';
+    httpStatus?: number;
+    durationMs: number;
+    payloadPreview: string;
+    errorMessage?: string;
+    isTest: boolean;
+    createdAt: string;
+  }
+
+  const webhookRegistry = new Map<string, ServerWebhookEndpoint>();
+  const webhookDeliveryLog: ServerWebhookDelivery[] = [];
+  const WEBHOOK_DELIVERY_LOG_LIMIT = 250;
+
+  function loadFirebaseWebApiKey(): string {
+    const envKey = (process.env.VITE_FIREBASE_API_KEY ?? '').trim();
+    if (envKey) return envKey;
+    try {
+      const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { apiKey?: string };
+        return typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+      }
+    } catch {
+      // ignore config read issues
+    }
+    return '';
+  }
+
+  const firebaseWebApiKey = loadFirebaseWebApiKey();
+
+  async function verifySuperAdminRequest(req: Request): Promise<{ ok: true; uid: string; email: string } | { ok: false; status: number; error: string }> {
+    const authHeader = req.headers.authorization ?? '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+    if (!firebaseWebApiKey) {
+      return { ok: false, status: 503, error: 'Firebase authentication verification is unavailable on server.' };
+    }
+    if (!token || token.length < 20) {
+      return { ok: false, status: 401, error: 'Missing Super Admin authentication token.' };
+    }
+
+    try {
+      const lookupRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseWebApiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: token }),
+        },
+      );
+      if (!lookupRes.ok) {
+        return { ok: false, status: 401, error: 'Invalid or expired authentication session.' };
+      }
+      const data = (await lookupRes.json().catch(() => ({}))) as {
+        users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+      };
+      const user = data.users?.[0];
+      const email = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+      if (!user || user.emailVerified !== true || email !== SUPER_ADMIN_EMAIL) {
+        return { ok: false, status: 403, error: 'Verified Super Admin privileges required.' };
+      }
+      return { ok: true, uid: user.localId ?? 'admin', email };
+    } catch {
+      return { ok: false, status: 502, error: 'Unable to verify Super Admin identity with Firebase Auth.' };
+    }
+  }
+
+  function isPrivateOrReservedIpAddress(rawIp: string): boolean {
+    const normalized = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (!normalized) return true;
+    const mappedIpv4Match = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(normalized);
+    const ip = mappedIpv4Match ? mappedIpv4Match[1] : normalized;
+    const ipVersion = net.isIP(ip);
+    if (ipVersion === 4) {
+      const parts = ip.split('.').map(Number);
+      if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+      const [a, b] = parts;
+      if (a === 0 || a === 10 || a === 127) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+      if (a === 169 && b === 254) return true; // Link-local / metadata 169.254.0.0/16
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 192 && b === 0) return true;
+      if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking
+      if (a >= 224) return true; // Multicast & reserved
+      return false;
+    }
+    if (ipVersion === 6) {
+      if (ip === '::' || ip === '::1') return true;
+      if (ip.startsWith('fe80:') || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('ff')) {
+        return true;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  async function validateOutboundWebhookUrl(rawUrl: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.length > 300) {
+      return { ok: false, error: 'Webhook URL must be between 10 and 300 characters.' };
+    }
+    if (!isSafeHttpsWebhookUrl(trimmed)) {
+      return { ok: false, error: 'Webhook URL must use a public HTTPS domain (localhost/private networks are blocked).' };
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return { ok: false, error: 'Malformed webhook URL.' };
+    }
+    if (parsed.username || parsed.password) {
+      return { ok: false, error: 'Webhook URLs must not contain embedded credentials.' };
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (net.isIP(host) && isPrivateOrReservedIpAddress(host)) {
+      return { ok: false, error: 'Private or reserved IP destinations are blocked.' };
+    }
+    try {
+      const records = await dns.lookup(host, { all: true, verbatim: true });
+      if (!records || records.length === 0) {
+        return { ok: false, error: 'Webhook hostname could not be resolved.' };
+      }
+      for (const rec of records) {
+        if (isPrivateOrReservedIpAddress(rec.address)) {
+          return { ok: false, error: 'Webhook hostname resolves to a restricted internal network address.' };
+        }
+      }
+    } catch {
+      return { ok: false, error: 'Unable to resolve webhook hostname over DNS.' };
+    }
+    return { ok: true, url: parsed.toString() };
+  }
+
+  function maskSigningSecret(secret: string): string {
+    const clean = secret.trim();
+    if (clean.length <= 10) return 'whsec_••••';
+    const tail = clean.slice(-4);
+    const prefix = clean.startsWith('whsec_') ? 'whsec_' : '';
+    return `${prefix}••••${tail}`;
+  }
+
+  // Bootstrap optional env-configured webhook endpoint in memory
+  (() => {
+    const envHookUrl = (process.env.OUTBOUND_WEBHOOK_URL ?? '').trim();
+    const envHookSecret = (process.env.OUTBOUND_WEBHOOK_SECRET ?? '').trim();
+    if (envHookUrl && isSafeHttpsWebhookUrl(envHookUrl) && envHookSecret.length >= 16) {
+      webhookRegistry.set('env-default-webhook', {
+        id: 'env-default-webhook',
+        name: 'Environment Configured Webhook',
+        url: envHookUrl,
+        events: [...SUPPORTED_WEBHOOK_EVENTS],
+        isActive: true,
+        maskedSecret: maskSigningSecret(envHookSecret),
+        signingSecret: envHookSecret,
+        successCount: 0,
+        failureCount: 0,
+        source: 'env',
+      });
+    }
+  })();
+
+  function sanitizeWebhookPayloadData(raw: unknown): Record<string, unknown> {
+    const cleanValue = (val: unknown, depth = 0): unknown => {
+      if (depth > 4) return undefined;
+      if (val === null || typeof val === 'boolean') return val;
+      if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+      if (typeof val === 'string') return val.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').slice(0, 500);
+      if (Array.isArray(val)) {
+        return val.slice(0, 20).map((item) => cleanValue(item, depth + 1)).filter((item) => item !== undefined);
+      }
+      if (typeof val === 'object') {
+        const obj: Record<string, unknown> = {};
+        const entries = Object.entries(val as Record<string, unknown>).slice(0, 30);
+        for (const [k, v] of entries) {
+          const lowerKey = k.toLowerCase();
+          if (lowerKey.includes('secret') || lowerKey.includes('password') || lowerKey.includes('token')) {
+            continue;
+          }
+          const cleaned = cleanValue(v, depth + 1);
+          if (cleaned !== undefined) {
+            obj[k.slice(0, 64)] = cleaned;
+          }
+        }
+        return obj;
+      }
+      return undefined;
+    };
+    const result = cleanValue(raw, 0);
+    return result && typeof result === 'object' && !Array.isArray(result)
+      ? (result as Record<string, unknown>)
+      : {};
+  }
+
+  interface ServerWebhookLiveTrace {
+    deliveryId: string;
+    eventId: string;
+    targetUrl: string;
+    requestHeaders: Record<string, string>;
+    requestBody: string;
+    responseStatus?: number;
+    responseStatusText?: string;
+    responseHeaders: Record<string, string>;
+    responseBody: string;
+    responseTruncated: boolean;
+    durationMs: number;
+    networkError?: string;
+  }
+
+  const SENSITIVE_RESPONSE_HEADER_NAMES = new Set([
+    'set-cookie',
+    'set-cookie2',
+    'authorization',
+    'proxy-authenticate',
+    'www-authenticate',
+  ]);
+
+  function extractSafeResponseHeaders(headers: Headers): Record<string, string> {
+    const out: Record<string, string> = {};
+    let count = 0;
+    headers.forEach((value, key) => {
+      if (count >= 24) return;
+      const lower = key.toLowerCase();
+      if (SENSITIVE_RESPONSE_HEADER_NAMES.has(lower)) return;
+      out[key.slice(0, 80)] = value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').slice(0, 300);
+      count += 1;
+    });
+    return out;
+  }
+
+  async function deliverToSingleWebhookWithTrace(
+    endpoint: ServerWebhookEndpoint,
+    eventType: ServerWebhookEventType,
+    data: Record<string, unknown>,
+    isTest: boolean,
+  ): Promise<{ delivery: ServerWebhookDelivery; liveTrace: ServerWebhookLiveTrace }> {
+    const startedAt = Date.now();
+    const deliveryId = `whd_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const eventId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const createdAt = new Date().toISOString();
+
+    const envelope = {
+      id: eventId,
+      deliveryId,
+      type: eventType,
+      apiVersion: '2026-12-01',
+      createdAt,
+      livemode: !isTest,
+      data,
+    };
+    const bodyJson = JSON.stringify(envelope);
+    const payloadPreview = bodyJson.slice(0, 3800);
+
+    const urlValidation = await validateOutboundWebhookUrl(endpoint.url);
+    if (!urlValidation.ok) {
+      const durationMs = Date.now() - startedAt;
+      const delivery: ServerWebhookDelivery = {
+        id: deliveryId,
+        endpointId: endpoint.id,
+        endpointName: endpoint.name,
+        endpointUrl: endpoint.url,
+        eventType,
+        status: 'failed',
+        durationMs,
+        payloadPreview,
+        errorMessage: urlValidation.error,
+        isTest,
+        createdAt,
+      };
+      endpoint.failureCount += 1;
+      endpoint.lastTriggeredAt = createdAt;
+      webhookDeliveryLog.unshift(delivery);
+      if (webhookDeliveryLog.length > WEBHOOK_DELIVERY_LOG_LIMIT) {
+        webhookDeliveryLog.length = WEBHOOK_DELIVERY_LOG_LIMIT;
+      }
+      return {
+        delivery,
+        liveTrace: {
+          deliveryId,
+          eventId,
+          targetUrl: endpoint.url,
+          requestHeaders: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'GrowBizAI-Webhooks/1.0',
+            'X-GrowBiz-Event': eventType,
+            'X-GrowBiz-Delivery': deliveryId,
+          },
+          requestBody: bodyJson,
+          responseHeaders: {},
+          responseBody: '',
+          responseTruncated: false,
+          durationMs,
+          networkError: urlValidation.error,
+        },
+      };
+    }
+
+    const timestampSec = Math.floor(Date.now() / 1000);
+    const signedPayload = `${timestampSec}.${bodyJson}`;
+    const signatureHex = crypto
+      .createHmac('sha256', endpoint.signingSecret)
+      .update(signedPayload)
+      .digest('hex');
+
+    const requestHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'GrowBizAI-Webhooks/1.0',
+      'X-GrowBiz-Event': eventType,
+      'X-GrowBiz-Delivery': deliveryId,
+      'X-GrowBiz-Timestamp': String(timestampSec),
+      'X-GrowBiz-Signature': `t=${timestampSec},v1=${signatureHex}`,
+    };
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+    try {
+      const response = await fetch(urlValidation.url, {
+        method: 'POST',
+        headers: requestHeaders,
+        body: bodyJson,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+
+      const rawResponseText = await response.text().catch(() => '');
+      const durationMs = Date.now() - startedAt;
+      const responseTruncated = rawResponseText.length > 4000;
+      const responseBody = rawResponseText.slice(0, 4000);
+      const responseHeaders = extractSafeResponseHeaders(response.headers);
+      const delivered = response.status >= 200 && response.status < 300;
+      const delivery: ServerWebhookDelivery = {
+        id: deliveryId,
+        endpointId: endpoint.id,
+        endpointName: endpoint.name,
+        endpointUrl: endpoint.url,
+        eventType,
+        status: delivered ? 'delivered' : 'failed',
+        httpStatus: response.status,
+        durationMs,
+        payloadPreview,
+        ...(!delivered
+          ? {
+              errorMessage:
+                response.status >= 300 && response.status < 400
+                  ? `Endpoint attempted HTTP ${response.status} redirect (redirects disabled for security).`
+                  : `Receiver responded with HTTP ${response.status}.`,
+            }
+          : {}),
+        isTest,
+        createdAt,
+      };
+
+      endpoint.lastStatusCode = response.status;
+      endpoint.lastTriggeredAt = createdAt;
+      if (delivered) {
+        endpoint.successCount += 1;
+      } else {
+        endpoint.failureCount += 1;
+      }
+
+      webhookDeliveryLog.unshift(delivery);
+      if (webhookDeliveryLog.length > WEBHOOK_DELIVERY_LOG_LIMIT) {
+        webhookDeliveryLog.length = WEBHOOK_DELIVERY_LOG_LIMIT;
+      }
+      return {
+        delivery,
+        liveTrace: {
+          deliveryId,
+          eventId,
+          targetUrl: urlValidation.url,
+          requestHeaders,
+          requestBody: bodyJson,
+          responseStatus: response.status,
+          responseStatusText: response.statusText || '',
+          responseHeaders,
+          responseBody,
+          responseTruncated,
+          durationMs,
+          ...(delivery.errorMessage ? { networkError: delivery.errorMessage } : {}),
+        },
+      };
+    } catch (err) {
+      const durationMs = Date.now() - startedAt;
+      const message =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Webhook request timed out after 8,000ms.'
+          : err instanceof Error
+            ? err.message.slice(0, 300)
+            : 'Outbound webhook network error.';
+
+      const delivery: ServerWebhookDelivery = {
+        id: deliveryId,
+        endpointId: endpoint.id,
+        endpointName: endpoint.name,
+        endpointUrl: endpoint.url,
+        eventType,
+        status: 'failed',
+        durationMs,
+        payloadPreview,
+        errorMessage: message,
+        isTest,
+        createdAt,
+      };
+      endpoint.failureCount += 1;
+      endpoint.lastTriggeredAt = createdAt;
+      webhookDeliveryLog.unshift(delivery);
+      if (webhookDeliveryLog.length > WEBHOOK_DELIVERY_LOG_LIMIT) {
+        webhookDeliveryLog.length = WEBHOOK_DELIVERY_LOG_LIMIT;
+      }
+      return {
+        delivery,
+        liveTrace: {
+          deliveryId,
+          eventId,
+          targetUrl: urlValidation.url,
+          requestHeaders,
+          requestBody: bodyJson,
+          responseHeaders: {},
+          responseBody: '',
+          responseTruncated: false,
+          durationMs,
+          networkError: message,
+        },
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  async function deliverToSingleWebhook(
+    endpoint: ServerWebhookEndpoint,
+    eventType: ServerWebhookEventType,
+    data: Record<string, unknown>,
+    isTest: boolean,
+  ): Promise<ServerWebhookDelivery> {
+    const { delivery } = await deliverToSingleWebhookWithTrace(endpoint, eventType, data, isTest);
+    return delivery;
+  }
+
+  async function dispatchWebhookEvent(
+    eventType: ServerWebhookEventType,
+    rawData: Record<string, unknown>,
+  ): Promise<{
+    eventType: ServerWebhookEventType;
+    matchedEndpoints: number;
+    deliveredCount: number;
+    failedCount: number;
+    deliveries: ServerWebhookDelivery[];
+  }> {
+    const sanitizedData = sanitizeWebhookPayloadData(rawData);
+    const matched = Array.from(webhookRegistry.values()).filter(
+      (ep) => ep.isActive && ep.events.includes(eventType),
+    );
+    if (matched.length === 0) {
+      return {
+        eventType,
+        matchedEndpoints: 0,
+        deliveredCount: 0,
+        failedCount: 0,
+        deliveries: [],
+      };
+    }
+
+    const deliveries = await Promise.all(
+      matched.map((ep) => deliverToSingleWebhook(ep, eventType, sanitizedData, false)),
+    );
+    const deliveredCount = deliveries.filter((d) => d.status === 'delivered').length;
+    return {
+      eventType,
+      matchedEndpoints: matched.length,
+      deliveredCount,
+      failedCount: deliveries.length - deliveredCount,
+      deliveries,
+    };
+  }
+
+  app.get('/api/admin/webhooks', async (req: Request, res: Response) => {
+    const auth = await verifySuperAdminRequest(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+
+    const endpoints = Array.from(webhookRegistry.values()).map(
+      ({ signingSecret: _omitted, ...safeEndpoint }) => safeEndpoint,
+    );
+
+    res.json({
+      supportedEvents: SUPPORTED_WEBHOOK_EVENTS,
+      endpoints,
+      deliveries: webhookDeliveryLog.slice(0, 100),
+    });
+  });
+
+  app.post(
+    '/api/admin/webhooks/sync',
+    express.json({ limit: '128kb' }),
+    async (req: Request, res: Response) => {
+      const auth = await verifySuperAdminRequest(req);
+      if (!auth.ok) {
+        res.status(auth.status).json({ error: auth.error });
+        return;
+      }
+
+      const body = (req.body ?? {}) as { endpoints?: unknown };
+      const rawList = Array.isArray(body.endpoints) ? body.endpoints.slice(0, 50) : [];
+
+      for (const [id, entry] of webhookRegistry.entries()) {
+        if (entry.source === 'firestore_sync') {
+          webhookRegistry.delete(id);
+        }
+      }
+
+      let syncedCount = 0;
+      for (const item of rawList) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 128) : '';
+        const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 100) : '';
+        const url = typeof rec.url === 'string' ? rec.url.trim().slice(0, 300) : '';
+        const signingSecret =
+          typeof rec.signingSecret === 'string' ? rec.signingSecret.trim().slice(0, 160) : '';
+        const rawEvents = Array.isArray(rec.events) ? rec.events : [];
+        const events = rawEvents.filter(
+          (evt): evt is ServerWebhookEventType =>
+            typeof evt === 'string' && VALID_WEBHOOK_EVENT_SET.has(evt),
+        );
+
+        if (
+          !id ||
+          !/^[a-zA-Z0-9_-]+$/.test(id) ||
+          !name ||
+          !isSafeHttpsWebhookUrl(url) ||
+          signingSecret.length < 16 ||
+          events.length === 0
+        ) {
+          continue;
+        }
+
+        webhookRegistry.set(id, {
+          id,
+          name,
+          url,
+          events,
+          isActive: rec.isActive !== false,
+          maskedSecret:
+            typeof rec.maskedSecret === 'string' && rec.maskedSecret.trim()
+              ? rec.maskedSecret.trim().slice(0, 40)
+              : maskSigningSecret(signingSecret),
+          signingSecret,
+          successCount: Number.isFinite(Number(rec.successCount)) ? Number(rec.successCount) : 0,
+          failureCount: Number.isFinite(Number(rec.failureCount)) ? Number(rec.failureCount) : 0,
+          ...(Number.isFinite(Number(rec.lastStatusCode))
+            ? { lastStatusCode: Number(rec.lastStatusCode) }
+            : {}),
+          ...(typeof rec.lastTriggeredAt === 'string' && rec.lastTriggeredAt
+            ? { lastTriggeredAt: rec.lastTriggeredAt }
+            : {}),
+          source: 'firestore_sync',
+        });
+        syncedCount += 1;
+      }
+
+      res.json({
+        syncedCount,
+        totalActiveEndpoints: Array.from(webhookRegistry.values()).filter((e) => e.isActive).length,
+      });
+    },
+  );
+
+  app.post(
+    '/api/admin/webhooks/test',
+    express.json({ limit: '64kb' }),
+    async (req: Request, res: Response) => {
+      const auth = await verifySuperAdminRequest(req);
+      if (!auth.ok) {
+        res.status(auth.status).json({ error: auth.error });
+        return;
+      }
+
+      const body = (req.body ?? {}) as {
+        endpointId?: unknown;
+        name?: unknown;
+        url?: unknown;
+        signingSecret?: unknown;
+        eventType?: unknown;
+        customPayload?: unknown;
+      };
+
+      const endpointId =
+        typeof body.endpointId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.endpointId.trim())
+          ? body.endpointId.trim()
+          : 'wh_test_endpoint';
+      const existingEndpoint = webhookRegistry.get(endpointId);
+
+      const url = typeof body.url === 'string' && body.url.trim()
+        ? body.url.trim()
+        : existingEndpoint?.url ?? '';
+      const name = typeof body.name === 'string' && body.name.trim()
+        ? body.name.trim().slice(0, 100)
+        : existingEndpoint?.name ?? 'Webhook Test Target';
+      const signingSecret = typeof body.signingSecret === 'string' && body.signingSecret.trim().length >= 16
+        ? body.signingSecret.trim().slice(0, 160)
+        : existingEndpoint?.signingSecret ?? 'whsec_test_preview_signing_key';
+      const eventType: ServerWebhookEventType =
+        typeof body.eventType === 'string' && VALID_WEBHOOK_EVENT_SET.has(body.eventType)
+          ? (body.eventType as ServerWebhookEventType)
+          : 'saas.purchase.submitted';
+
+      const urlCheck = await validateOutboundWebhookUrl(url);
+      if (!urlCheck.ok) {
+        res.status(400).json({ error: urlCheck.error });
+        return;
+      }
+
+      if (
+        body.customPayload !== undefined &&
+        body.customPayload !== null &&
+        (typeof body.customPayload !== 'object' || Array.isArray(body.customPayload))
+      ) {
+        res.status(400).json({ error: 'Custom test payload data must be a JSON object.' });
+        return;
+      }
+
+      const defaultSampleData: Record<string, unknown> =
+        eventType === 'lead.crm_synced'
+          ? {
+              syncId: `crm-test-${Date.now()}`,
+              source: 'admin_sync',
+              contact: {
+                email: 'alex.ops@acme-robotics.io',
+                name: 'Alex Rivera',
+                company: 'Acme Robotics',
+                serviceInterest: 'Workflow Automation & Custom Agents',
+                budgetRange: '$3,000 - $10,000',
+              },
+              targets: ['hubspot', 'salesforce'],
+              results: {
+                hubspot: { status: 'synced', recordId: 'hs_demo_49201' },
+                salesforce: { status: 'synced', recordId: '00Q_demo_8102' },
+              },
+            }
+          : eventType === 'lead.created'
+            ? {
+                leadId: `lead-test-${Date.now()}`,
+                name: 'Alex Rivera',
+                email: 'alex.ops@acme-robotics.io',
+                company: 'Acme Robotics',
+                serviceInterest: 'AI Consultation',
+                budgetRange: '$3,000 - $10,000',
+                status: 'NEW',
+              }
+            : eventType === 'saas.trial.started'
+              ? {
+                  subscriptionId: `sub-test-${Date.now()}`,
+                  productId: 'flowsync-crm',
+                  productName: 'FlowSync CRM',
+                  planName: '14-Day Free Trial',
+                  billingCycle: 'MONTHLY',
+                  amountUsd: 0,
+                  userEmail: 'trial.user@acme-robotics.io',
+                  status: 'TRIAL_ACTIVE',
+                }
+              : {
+                  paymentId: `airtm-test-${Date.now()}`,
+                  productId: 'medicore-hms',
+                  productName: 'MediCore HMS',
+                  planName: 'One-Time / Lifetime License',
+                  billingCycle: 'LIFETIME',
+                  amountUsd: 599,
+                  paymentMethod: 'AIRTM',
+                  transactionId: 'TEST-TX-998811',
+                  userEmail: 'buyer@acme-robotics.io',
+                  status:
+                    eventType === 'saas.purchase.verified' ? 'VERIFIED' : 'PENDING_VERIFICATION',
+                };
+
+      const payloadData =
+        body.customPayload && typeof body.customPayload === 'object'
+          ? sanitizeWebhookPayloadData(body.customPayload)
+          : defaultSampleData;
+
+      const useMatchedEndpoint =
+        existingEndpoint && existingEndpoint.url === urlCheck.url ? existingEndpoint : undefined;
+
+      const targetEndpoint: ServerWebhookEndpoint = useMatchedEndpoint ?? {
+        id: endpointId,
+        name,
+        url: urlCheck.url,
+        events: [eventType],
+        isActive: true,
+        maskedSecret: maskSigningSecret(signingSecret),
+        signingSecret,
+        successCount: 0,
+        failureCount: 0,
+        source: 'firestore_sync',
+      };
+
+      const { delivery, liveTrace } = await deliverToSingleWebhookWithTrace(
+        targetEndpoint,
+        eventType,
+        payloadData,
+        true,
+      );
+      res.json({ delivery, liveTrace });
+    },
+  );
+
+  app.post(
+    '/api/webhooks/dispatch',
+    express.json({ limit: '64kb' }),
+    async (req: Request, res: Response) => {
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      if (!checkCrmRateLimit(clientIp)) {
+        res.status(429).json({ error: 'Too many event dispatch requests. Please wait a minute.' });
+        return;
+      }
+
+      const body = (req.body ?? {}) as { eventType?: unknown; data?: unknown };
+      if (typeof body.eventType !== 'string' || !VALID_WEBHOOK_EVENT_SET.has(body.eventType)) {
+        res.status(400).json({ error: 'Unsupported webhook event type.' });
+        return;
+      }
+      const eventType = body.eventType as ServerWebhookEventType;
+
+      if (eventType === 'saas.purchase.verified') {
+        const adminCheck = await verifySuperAdminRequest(req);
+        if (!adminCheck.ok) {
+          res.status(adminCheck.status).json({ error: adminCheck.error });
+          return;
+        }
+      }
+
+      const payloadData =
+        body.data && typeof body.data === 'object' && !Array.isArray(body.data)
+          ? (body.data as Record<string, unknown>)
+          : {};
+
+      const summary = await dispatchWebhookEvent(eventType, payloadData);
+      res.json(summary);
     },
   );
 

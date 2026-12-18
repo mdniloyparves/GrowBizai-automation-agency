@@ -456,7 +456,7 @@ function isValidAirtmPayment(data: Record<string, unknown>): boolean {
     typeof data.productName === 'string' && data.productName.length >= 2 && data.productName.length <= 120 &&
     isValidId(data.planId) &&
     typeof data.planName === 'string' && data.planName.length >= 2 && data.planName.length <= 100 &&
-    (data.billingCycle === 'MONTHLY' || data.billingCycle === 'YEARLY') &&
+    (data.billingCycle === 'MONTHLY' || data.billingCycle === 'YEARLY' || data.billingCycle === 'LIFETIME') &&
     typeof data.amountUsd === 'number' && data.amountUsd >= 0 && data.amountUsd <= 1000000 &&
     validMethodFields &&
     typeof data.transactionId === 'string' && data.transactionId.length >= 3 && data.transactionId.length <= 120 &&
@@ -508,7 +508,7 @@ function isValidSubscription(data: Record<string, unknown>): boolean {
     typeof data.appUrl === 'string' && data.appUrl.length >= 1 && data.appUrl.length <= 300 &&
     isValidId(data.planId) &&
     typeof data.planName === 'string' && data.planName.length >= 2 && data.planName.length <= 100 &&
-    (data.billingCycle === 'MONTHLY' || data.billingCycle === 'YEARLY') &&
+    (data.billingCycle === 'MONTHLY' || data.billingCycle === 'YEARLY' || data.billingCycle === 'LIFETIME') &&
     typeof data.amountUsd === 'number' && data.amountUsd >= 0 && data.amountUsd <= 1000000 &&
     ['PENDING', 'TRIAL', 'TRIAL_ACTIVE', 'ACTIVE', 'EXPIRED', 'CANCELLED'].includes(String(data.status)) &&
     (!('paymentMethod' in data) || ['AIRTM', 'BKASH', 'NAGAD', 'FREE_TRIAL'].includes(String(data.paymentMethod)))
@@ -1304,6 +1304,72 @@ function runRulesTestSuite(): void {
       ),
       'Trial creation without normalizedEmail must be denied',
     );
+  });
+
+  runTest('EC-09: webhookEndpoints & webhookDeliveries enforce Admin-only RBAC, HTTPS URLs, and event allowlist', () => {
+    assert(rulesText.includes('match /webhookEndpoints/{endpointId}'), 'Missing webhookEndpoints match block');
+    assert(rulesText.includes('match /webhookDeliveries/{deliveryId}'), 'Missing webhookDeliveries match block');
+    assert(rulesText.includes('isValidWebhookEndpoint(incoming())'), 'Missing isValidWebhookEndpoint enforcement');
+    assert(rulesText.includes('isValidWebhookDelivery(incoming())'), 'Missing isValidWebhookDelivery enforcement');
+    assert(rulesText.includes('isValidHttpsUrl(url)'), 'Missing HTTPS URL check for webhooks');
+
+    const validHttpsUrl = (url: unknown) =>
+      typeof url === 'string' &&
+      url.length >= 10 &&
+      url.length <= 300 &&
+      /^https:\/\/[^\s/$.?#].[^\s]*$/.test(url);
+
+    const validEvents = new Set([
+      'saas.purchase.submitted',
+      'saas.purchase.verified',
+      'saas.trial.started',
+      'lead.created',
+      'lead.crm_synced',
+    ]);
+
+    const isValidWebhook = (data: Record<string, unknown>) =>
+      hasAllKeys(data, [
+        'id', 'name', 'url', 'events', 'isActive', 'maskedSecret',
+        'signingSecret', 'successCount', 'failureCount', 'createdAt', 'updatedAt',
+      ]) &&
+      hasOnlyKeys(data, [
+        'id', 'name', 'url', 'events', 'isActive', 'maskedSecret', 'signingSecret',
+        'lastStatusCode', 'lastTriggeredAt', 'successCount', 'failureCount',
+        'createdAt', 'updatedAt',
+      ]) &&
+      isValidId(data.id) &&
+      typeof data.name === 'string' &&
+      data.name.length >= 2 &&
+      data.name.length <= 100 &&
+      validHttpsUrl(data.url) &&
+      Array.isArray(data.events) &&
+      data.events.length >= 1 &&
+      data.events.length <= 5 &&
+      data.events.every((evt) => typeof evt === 'string' && validEvents.has(evt)) &&
+      typeof data.isActive === 'boolean' &&
+      typeof data.signingSecret === 'string' &&
+      data.signingSecret.length >= 16;
+
+    const validEndpoint = {
+      id: 'wh-ops-prod',
+      name: 'Production Zapier & CRM Webhook',
+      url: 'https://hooks.acme-automation.io/growbiz-events',
+      events: ['saas.purchase.submitted', 'saas.purchase.verified', 'lead.crm_synced'],
+      isActive: true,
+      maskedSecret: 'whsec_••••a1b2',
+      signingSecret: 'whsec_test_secret_1234567890abcdef',
+      successCount: 0,
+      failureCount: 0,
+      createdAt: SERVER_TIME,
+      updatedAt: SERVER_TIME,
+    };
+
+    assert(isValidWebhook(validEndpoint), 'Valid HTTPS webhook endpoint must pass');
+    assert(!isValidWebhook({ ...validEndpoint, url: 'http://hooks.acme.io/insecure' }), 'Non-HTTPS webhook URL must be rejected');
+    assert(!isValidWebhook({ ...validEndpoint, events: ['saas.purchase.submitted', 'unknown.event'] }), 'Unknown webhook event at index > 0 must be rejected');
+    assert(!isValidWebhook({ ...validEndpoint, events: [] }), 'Empty webhook event array must be rejected');
+    assert(!isAdmin(clientA, adminsDb), 'Non-admin client cannot manage or read webhook endpoints');
+    assert(isAdmin(superAdmin, adminsDb), 'Verified Super Admin passes isAdmin() for webhooks');
   });
 
   console.log(`\nAll ${passed} Firestore security rules & adversarial verification tests passed.`);

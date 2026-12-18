@@ -34,11 +34,16 @@ import {
   type AssistantMessage,
   type AssistantSender,
   type BillingCycle,
+  type CrmSyncLogRecord,
+  type CrmSyncSource,
+  type CrmTargetOutcomeStatus,
   type LeadStatus,
   type PaymentMethod,
   type PlanCategory,
   type PricingPlan,
   type ProductStatus,
+  type RoiPlanId,
+  type RoiReportRecord,
   type SaasProduct,
   type SubscriptionRecord,
   type SubscriptionStatus,
@@ -46,7 +51,16 @@ import {
   type TrialEligibilityResult,
   type UserAIQuota,
   type UserProfile,
+  type WebhookDeliveryRecord,
+  type WebhookDeliveryStatus,
+  type WebhookEndpointRecord,
+  type WebhookEventType,
 } from '../types/domain';
+import {
+  generateWebhookSigningSecret,
+  maskWebhookSecret,
+  triggerOutboundWebhookEvent,
+} from './webhookService';
 
 import {
   DISPOSABLE_EMAIL_DOMAINS,
@@ -84,6 +98,10 @@ const MOCK_STORAGE_KEYS = {
   CHATS: 'growbizai_mock_chats',
   MESSAGES: 'growbizai_mock_messages',
   QUOTAS: 'growbizai_mock_quotas',
+  ROI_REPORTS: 'growbizai_mock_roi_reports',
+  CRM_SYNC_LOGS: 'growbizai_mock_crm_sync_logs',
+  WEBHOOK_ENDPOINTS: 'growbizai_mock_webhook_endpoints',
+  WEBHOOK_DELIVERIES: 'growbizai_mock_webhook_deliveries',
 } as const;
 
 function sanitizeId(raw: string): string {
@@ -1021,7 +1039,14 @@ export async function createSubscription(input: CreateSubscriptionInput): Promis
   const trialEndDate = isTrialRequest
     ? new Date(now.getTime() + FOURTEEN_DAYS_MS)
     : undefined;
-  const paidDays = input.billingCycle === 'YEARLY' ? 365 : 30;
+  const normalizedBillingCycle: BillingCycle =
+    input.billingCycle === 'LIFETIME'
+      ? 'LIFETIME'
+      : input.billingCycle === 'YEARLY'
+        ? 'YEARLY'
+        : 'MONTHLY';
+  const paidDays =
+    normalizedBillingCycle === 'LIFETIME' ? 36500 : normalizedBillingCycle === 'YEARLY' ? 365 : 30;
   const validUntilDate = trialEndDate ?? new Date(now.getTime() + paidDays * 24 * 60 * 60 * 1000);
   const initialStatus: SubscriptionStatus = isTrialRequest ? 'TRIAL_ACTIVE' : 'PENDING';
 
@@ -1036,7 +1061,7 @@ export async function createSubscription(input: CreateSubscriptionInput): Promis
     appUrl: truncateStr(input.appUrl, SCHEMA_LIMITS.URL_MAX),
     planId: sanitizeId(input.planId),
     planName: truncateStr(input.planName, SCHEMA_LIMITS.PLAN_NAME_MAX),
-    billingCycle: (input.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY') as BillingCycle,
+    billingCycle: normalizedBillingCycle,
     amountUsd: Math.max(0, Number(input.amountUsd) || 0),
     status: initialStatus,
     ...(isTrialRequest
@@ -1086,6 +1111,21 @@ export async function createSubscription(input: CreateSubscriptionInput): Promis
       writeMockList(MOCK_STORAGE_KEYS.TRIAL_CLAIMS, [...newClaims, ...existingClaims]);
     }
 
+    if (isTrialRequest) {
+      void triggerOutboundWebhookEvent('saas.trial.started', {
+        subscriptionId: record.id,
+        productId: record.productId,
+        productName: record.productName,
+        planId: record.planId,
+        planName: record.planName,
+        billingCycle: record.billingCycle,
+        amountUsd: record.amountUsd,
+        userEmail: record.userEmail,
+        userName: record.userName,
+        status: record.status,
+      });
+    }
+
     return record;
   }
 
@@ -1116,6 +1156,21 @@ export async function createSubscription(input: CreateSubscriptionInput): Promis
         validUntil: Timestamp.fromDate(validUntilDate),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (isTrialRequest) {
+      void triggerOutboundWebhookEvent('saas.trial.started', {
+        subscriptionId: id,
+        productId: normalized.productId,
+        productName: normalized.productName,
+        planId: normalized.planId,
+        planName: normalized.planName,
+        billingCycle: normalized.billingCycle,
+        amountUsd: normalized.amountUsd,
+        userEmail: normalized.userEmail,
+        userName: normalized.userName,
+        status: normalized.status,
       });
     }
 
@@ -1150,7 +1205,11 @@ function parseSubscriptionDoc(id: string, data: Record<string, unknown>): Subscr
     appUrl: String(data.appUrl ?? ''),
     planId: String(data.planId ?? ''),
     planName: String(data.planName ?? ''),
-    billingCycle: (data.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY') as BillingCycle,
+    billingCycle: (data.billingCycle === 'LIFETIME'
+      ? 'LIFETIME'
+      : data.billingCycle === 'YEARLY'
+        ? 'YEARLY'
+        : 'MONTHLY') as BillingCycle,
     amountUsd: Number(data.amountUsd ?? 0),
     status: (data.status as SubscriptionStatus) ?? 'PENDING',
     ...(data.paymentMethod === 'AIRTM' ||
@@ -1369,6 +1428,15 @@ export async function submitLead(input: CreateLeadInput): Promise<AgencyLead> {
     const existing = readMockList<AgencyLead>(MOCK_STORAGE_KEYS.LEADS, []);
     const record: AgencyLead = { id, ...normalized, createdAt: now, updatedAt: now };
     writeMockList(MOCK_STORAGE_KEYS.LEADS, [record, ...existing]);
+    void triggerOutboundWebhookEvent('lead.created', {
+      leadId: record.id,
+      name: record.name,
+      email: record.email,
+      company: record.company,
+      serviceInterest: record.serviceInterest,
+      budgetRange: record.budgetRange,
+      status: record.status,
+    });
     return record;
   }
 
@@ -1378,6 +1446,15 @@ export async function submitLead(input: CreateLeadInput): Promise<AgencyLead> {
       ...normalized,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    });
+    void triggerOutboundWebhookEvent('lead.created', {
+      leadId: id,
+      name: normalized.name,
+      email: normalized.email,
+      company: normalized.company,
+      serviceInterest: normalized.serviceInterest,
+      budgetRange: normalized.budgetRange,
+      status: normalized.status,
     });
     return { id, ...normalized, createdAt: now, updatedAt: now };
   } catch (error) {
@@ -2515,7 +2592,11 @@ function parseAirtmPaymentDoc(id: string, data: Record<string, unknown>): AirtmP
     productName: String(data.productName ?? ''),
     planId: String(data.planId ?? ''),
     planName: String(data.planName ?? ''),
-    billingCycle: (data.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY') as BillingCycle,
+    billingCycle: (data.billingCycle === 'LIFETIME'
+      ? 'LIFETIME'
+      : data.billingCycle === 'YEARLY'
+        ? 'YEARLY'
+        : 'MONTHLY') as BillingCycle,
     amountUsd: Math.max(0, Number(data.amountUsd ?? 0)),
     paymentMethod,
     recipientAccount: String(
@@ -2579,7 +2660,11 @@ export async function createAirtmPaymentRequest(
     productName: truncateStr(input.productName, SCHEMA_LIMITS.NAME_MAX) || 'GrowBizAI Plan',
     planId: sanitizeId(input.planId),
     planName: truncateStr(input.planName, SCHEMA_LIMITS.PLAN_NAME_MAX) || 'Subscription',
-    billingCycle: (input.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY') as BillingCycle,
+    billingCycle: (input.billingCycle === 'LIFETIME'
+      ? 'LIFETIME'
+      : input.billingCycle === 'YEARLY'
+        ? 'YEARLY'
+        : 'MONTHLY') as BillingCycle,
     amountUsd: Math.min(1000000, Math.max(0, Number(input.amountUsd) || 0)),
     paymentMethod: method,
     recipientAccount,
@@ -2602,6 +2687,22 @@ export async function createAirtmPaymentRequest(
       updatedAt: now,
     };
     writeMockList(MOCK_STORAGE_KEYS.AIRTM_PAYMENTS, [record, ...existing]);
+    void triggerOutboundWebhookEvent('saas.purchase.submitted', {
+      paymentId: record.id,
+      subscriptionId: record.subscriptionId,
+      productId: record.productId,
+      productName: record.productName,
+      planId: record.planId,
+      planName: record.planName,
+      billingCycle: record.billingCycle,
+      amountUsd: record.amountUsd,
+      paymentMethod: record.paymentMethod,
+      transactionId: record.transactionId,
+      userEmail: record.userEmail,
+      userName: record.userName,
+      companyName: record.companyName,
+      status: record.status,
+    });
     return record;
   }
 
@@ -2611,6 +2712,22 @@ export async function createAirtmPaymentRequest(
       ...payload,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    });
+    void triggerOutboundWebhookEvent('saas.purchase.submitted', {
+      paymentId: payload.id,
+      subscriptionId: payload.subscriptionId,
+      productId: payload.productId,
+      productName: payload.productName,
+      planId: payload.planId,
+      planName: payload.planName,
+      billingCycle: payload.billingCycle,
+      amountUsd: payload.amountUsd,
+      paymentMethod: payload.paymentMethod,
+      transactionId: payload.transactionId,
+      userEmail: payload.userEmail,
+      userName: payload.userName,
+      companyName: payload.companyName,
+      status: payload.status,
     });
     return {
       ...payload,
@@ -2720,12 +2837,781 @@ export async function adminVerifyOrRejectAirtmPayment(
   }
 
   if (decision === 'VERIFIED' && options?.subscriptionId) {
-    const days = options.billingCycle === 'YEARLY' ? 365 : 30;
+    const days =
+      options.billingCycle === 'LIFETIME' ? 36500 : options.billingCycle === 'YEARLY' ? 365 : 30;
     const validUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
     await adminUpdateSubscription(options.subscriptionId, {
       status: 'ACTIVE',
       validUntil,
     });
   }
+
+  if (decision === 'VERIFIED') {
+    void triggerOutboundWebhookEvent('saas.purchase.verified', {
+      paymentId: id,
+      subscriptionId: options?.subscriptionId ?? '',
+      billingCycle: options?.billingCycle ?? 'MONTHLY',
+      status: 'VERIFIED',
+      ...(safeNotes ? { adminNotes: safeNotes } : {}),
+    });
+  }
 }
 
+// -----------------------------------------------------------------------------
+// Saved ROI Reports
+// -----------------------------------------------------------------------------
+export interface SaveRoiReportInput {
+  userId: string;
+  userEmail: string;
+  title: string;
+  presetId: string;
+  presetLabel: string;
+  planId: RoiPlanId;
+  planLabel: string;
+  planMonthlyCost: number;
+  teamSize: number;
+  weeklyHoursPerPerson: number;
+  hourlyRate: number;
+  automationPct: number;
+  manualMonthlyHours: number;
+  manualMonthlyCost: number;
+  hoursSavedMonthly: number;
+  grossMonthlySavings: number;
+  netMonthlySavings: number;
+  annualNetSavings: number;
+  paybackDays: number;
+  roiPercent: number;
+  notes?: string;
+}
+
+function normalizeRoiPlanId(raw: unknown): RoiPlanId {
+  if (raw === 'growth-suite' || raw === 'agency-sprint') return raw;
+  return 'saas-starter';
+}
+
+function clampNum(val: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function parseRoiReportDoc(id: string, data: Record<string, unknown>): RoiReportRecord {
+  return {
+    id: String(data.id ?? id),
+    userId: String(data.userId ?? ''),
+    userEmail: String(data.userEmail ?? ''),
+    title: String(data.title ?? 'Saved ROI Scenario'),
+    presetId: String(data.presetId ?? 'custom'),
+    presetLabel: String(data.presetLabel ?? 'AI Automation Workflow'),
+    planId: normalizeRoiPlanId(data.planId),
+    planLabel: String(data.planLabel ?? 'SaaS Platform ($49/mo)'),
+    planMonthlyCost: clampNum(data.planMonthlyCost, 0, 100000, 49),
+    teamSize: clampNum(data.teamSize, 1, 50, 4),
+    weeklyHoursPerPerson: clampNum(data.weeklyHoursPerPerson, 2, 40, 14),
+    hourlyRate: clampNum(data.hourlyRate, 10, 120, 28),
+    automationPct: clampNum(data.automationPct, 50, 90, 80),
+    manualMonthlyHours: clampNum(data.manualMonthlyHours, 0, 500000, 0),
+    manualMonthlyCost: clampNum(data.manualMonthlyCost, 0, 50000000, 0),
+    hoursSavedMonthly: clampNum(data.hoursSavedMonthly, 0, 500000, 0),
+    grossMonthlySavings: clampNum(data.grossMonthlySavings, 0, 50000000, 0),
+    netMonthlySavings: clampNum(data.netMonthlySavings, -1000000, 50000000, 0),
+    annualNetSavings: clampNum(data.annualNetSavings, -12000000, 600000000, 0),
+    paybackDays: clampNum(data.paybackDays, 0, 3650, 0),
+    roiPercent: clampNum(data.roiPercent, -100, 100000, 0),
+    ...(typeof data.notes === 'string' && data.notes ? { notes: data.notes } : {}),
+    createdAt: parseTimestamp(data.createdAt),
+    updatedAt: parseTimestamp(data.updatedAt),
+  };
+}
+
+export async function saveRoiReport(input: SaveRoiReportInput): Promise<RoiReportRecord> {
+  const id = generateRecordId('roi');
+  const now = new Date();
+  const cleanUserId = sanitizeId(input.userId);
+  const cleanEmail = truncateStr(input.userEmail, SCHEMA_LIMITS.EMAIL_MAX);
+  const cleanTitle =
+    truncateStr(input.title, SCHEMA_LIMITS.ROI_TITLE_MAX) ||
+    `${truncateStr(input.presetLabel, 60) || 'AI Workflow'} ROI Scenario`;
+  const cleanNotes = truncateStr(input.notes, SCHEMA_LIMITS.ROI_NOTES_MAX);
+
+  const payload = {
+    id,
+    userId: cleanUserId,
+    userEmail: cleanEmail,
+    title: cleanTitle.length >= 2 ? cleanTitle : 'ROI Scenario',
+    presetId: truncateStr(input.presetId, 60) || 'custom',
+    presetLabel: truncateStr(input.presetLabel, 100) || 'AI Automation Workflow',
+    planId: normalizeRoiPlanId(input.planId),
+    planLabel: truncateStr(input.planLabel, 100) || 'SaaS Platform ($49/mo)',
+    planMonthlyCost: clampNum(input.planMonthlyCost, 0, 100000, 49),
+    teamSize: clampNum(input.teamSize, 1, 50, 4),
+    weeklyHoursPerPerson: clampNum(input.weeklyHoursPerPerson, 2, 40, 14),
+    hourlyRate: clampNum(input.hourlyRate, 10, 120, 28),
+    automationPct: clampNum(input.automationPct, 50, 90, 80),
+    manualMonthlyHours: clampNum(input.manualMonthlyHours, 0, 500000, 0),
+    manualMonthlyCost: clampNum(input.manualMonthlyCost, 0, 50000000, 0),
+    hoursSavedMonthly: clampNum(input.hoursSavedMonthly, 0, 500000, 0),
+    grossMonthlySavings: clampNum(input.grossMonthlySavings, 0, 50000000, 0),
+    netMonthlySavings: clampNum(input.netMonthlySavings, -1000000, 50000000, 0),
+    annualNetSavings: clampNum(input.annualNetSavings, -12000000, 600000000, 0),
+    paybackDays: clampNum(input.paybackDays, 0, 3650, 0),
+    roiPercent: clampNum(input.roiPercent, -100, 100000, 0),
+    ...(cleanNotes ? { notes: cleanNotes } : {}),
+  };
+
+  if (isMockMode || !db) {
+    const existing = readMockList<RoiReportRecord>(MOCK_STORAGE_KEYS.ROI_REPORTS, []);
+    const record: RoiReportRecord = {
+      ...payload,
+      createdAt: now,
+      updatedAt: now,
+    };
+    writeMockList(MOCK_STORAGE_KEYS.ROI_REPORTS, [record, ...existing]);
+    return record;
+  }
+
+  const path = `roiReports/${id}`;
+  try {
+    await setDoc(doc(db, 'roiReports', id), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...payload,
+      createdAt: now,
+      updatedAt: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchUserRoiReports(userId: string): Promise<RoiReportRecord[]> {
+  const cleanUid = sanitizeId(userId);
+  if (!cleanUid || cleanUid === 'guest') return [];
+
+  if (isMockMode || !db) {
+    const existing = readMockList<RoiReportRecord>(MOCK_STORAGE_KEYS.ROI_REPORTS, []);
+    return existing
+      .filter((r) => r.userId === cleanUid)
+      .map((r) => ({
+        ...r,
+        createdAt: parseTimestamp(r.createdAt),
+        updatedAt: parseTimestamp(r.updatedAt),
+      }))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  const path = 'roiReports';
+  try {
+    const q = query(
+      collection(db, path),
+      where('userId', '==', cleanUid),
+      limit(50),
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => parseRoiReportDoc(d.id, d.data()))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function updateRoiReport(
+  reportId: string,
+  updates: { title?: string; notes?: string },
+): Promise<void> {
+  const id = sanitizeId(reportId);
+  const cleanTitle =
+    updates.title !== undefined ? truncateStr(updates.title, SCHEMA_LIMITS.ROI_TITLE_MAX) : undefined;
+  const cleanNotes =
+    updates.notes !== undefined ? truncateStr(updates.notes, SCHEMA_LIMITS.ROI_NOTES_MAX) : undefined;
+
+  if (isMockMode || !db) {
+    const existing = readMockList<RoiReportRecord>(MOCK_STORAGE_KEYS.ROI_REPORTS, []);
+    writeMockList(
+      MOCK_STORAGE_KEYS.ROI_REPORTS,
+      existing.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              ...(cleanTitle && cleanTitle.length >= 2 ? { title: cleanTitle } : {}),
+              ...(cleanNotes !== undefined ? { notes: cleanNotes } : {}),
+              updatedAt: new Date(),
+            }
+          : r,
+      ),
+    );
+    return;
+  }
+
+  const path = `roiReports/${id}`;
+  try {
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (cleanTitle && cleanTitle.length >= 2) {
+      payload.title = cleanTitle;
+    }
+    if (cleanNotes !== undefined) {
+      payload.notes = cleanNotes;
+    }
+    await updateDoc(doc(db, 'roiReports', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteRoiReport(reportId: string): Promise<void> {
+  const id = sanitizeId(reportId);
+  if (isMockMode || !db) {
+    const existing = readMockList<RoiReportRecord>(MOCK_STORAGE_KEYS.ROI_REPORTS, []);
+    writeMockList(
+      MOCK_STORAGE_KEYS.ROI_REPORTS,
+      existing.filter((r) => r.id !== id),
+    );
+    return;
+  }
+
+  const path = `roiReports/${id}`;
+  try {
+    await deleteDoc(doc(db, 'roiReports', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// CRM Sync Audit Logs
+// -----------------------------------------------------------------------------
+export interface RecordCrmSyncLogInput {
+  id?: string;
+  source: CrmSyncSource;
+  contactEmail: string;
+  contactName: string;
+  company?: string;
+  serviceInterest: string;
+  budgetRange: string;
+  hubspotStatus: CrmTargetOutcomeStatus;
+  salesforceStatus: CrmTargetOutcomeStatus;
+  hubspotRecordId?: string;
+  salesforceRecordId?: string;
+  projectedNetMonthlySavings?: number;
+  summaryMessage: string;
+}
+
+function normalizeCrmOutcomeStatus(raw: unknown): CrmTargetOutcomeStatus {
+  if (raw === 'synced' || raw === 'not_configured' || raw === 'error') return raw;
+  return 'skipped';
+}
+
+function parseCrmSyncLogDoc(id: string, data: Record<string, unknown>): CrmSyncLogRecord {
+  const source: CrmSyncSource =
+    data.source === 'consultation' || data.source === 'admin_sync'
+      ? data.source
+      : 'roi_calculator';
+  return {
+    id: String(data.id ?? id),
+    source,
+    contactEmail: String(data.contactEmail ?? ''),
+    contactName: String(data.contactName ?? 'Prospect'),
+    ...(typeof data.company === 'string' && data.company ? { company: data.company } : {}),
+    serviceInterest: String(data.serviceInterest ?? 'AI Automation'),
+    budgetRange: String(data.budgetRange ?? 'Custom Scope'),
+    hubspotStatus: normalizeCrmOutcomeStatus(data.hubspotStatus),
+    salesforceStatus: normalizeCrmOutcomeStatus(data.salesforceStatus),
+    ...(typeof data.hubspotRecordId === 'string' && data.hubspotRecordId
+      ? { hubspotRecordId: data.hubspotRecordId }
+      : {}),
+    ...(typeof data.salesforceRecordId === 'string' && data.salesforceRecordId
+      ? { salesforceRecordId: data.salesforceRecordId }
+      : {}),
+    ...(typeof data.projectedNetMonthlySavings === 'number'
+      ? { projectedNetMonthlySavings: data.projectedNetMonthlySavings }
+      : {}),
+    summaryMessage: String(data.summaryMessage ?? 'CRM sync recorded.'),
+    createdAt: parseTimestamp(data.createdAt),
+  };
+}
+
+export async function recordCrmSyncLog(input: RecordCrmSyncLogInput): Promise<CrmSyncLogRecord> {
+  const id = input.id ? sanitizeId(input.id) : generateRecordId('crm');
+  const now = new Date();
+  const cleanEmail = truncateStr(input.contactEmail, SCHEMA_LIMITS.EMAIL_MAX);
+  const cleanCompany = truncateStr(input.company, SCHEMA_LIMITS.COMPANY_MAX);
+  const cleanHubspotId = truncateStr(input.hubspotRecordId, 128);
+  const cleanSalesforceId = truncateStr(input.salesforceRecordId, 128);
+
+  const payload = {
+    id,
+    source: (input.source === 'consultation' || input.source === 'admin_sync'
+      ? input.source
+      : 'roi_calculator') as CrmSyncSource,
+    contactEmail: cleanEmail,
+    contactName: truncateStr(input.contactName, SCHEMA_LIMITS.NAME_MAX) || 'Prospect',
+    ...(cleanCompany ? { company: cleanCompany } : {}),
+    serviceInterest: truncateStr(input.serviceInterest, 100) || 'AI Automation',
+    budgetRange: truncateStr(input.budgetRange, 80) || 'Custom Scope',
+    hubspotStatus: normalizeCrmOutcomeStatus(input.hubspotStatus),
+    salesforceStatus: normalizeCrmOutcomeStatus(input.salesforceStatus),
+    ...(cleanHubspotId ? { hubspotRecordId: cleanHubspotId } : {}),
+    ...(cleanSalesforceId ? { salesforceRecordId: cleanSalesforceId } : {}),
+    ...(typeof input.projectedNetMonthlySavings === 'number' &&
+    Number.isFinite(input.projectedNetMonthlySavings)
+      ? {
+          projectedNetMonthlySavings: clampNum(
+            input.projectedNetMonthlySavings,
+            -1000000,
+            50000000,
+            0,
+          ),
+        }
+      : {}),
+    summaryMessage: truncateStr(input.summaryMessage, 500) || 'CRM sync executed.',
+  };
+
+  if (isMockMode || !db) {
+    const existing = readMockList<CrmSyncLogRecord>(MOCK_STORAGE_KEYS.CRM_SYNC_LOGS, []);
+    const record: CrmSyncLogRecord = {
+      ...payload,
+      createdAt: now,
+    };
+    writeMockList(MOCK_STORAGE_KEYS.CRM_SYNC_LOGS, [record, ...existing].slice(0, 200));
+    return record;
+  }
+
+  const path = `crmSyncLogs/${id}`;
+  try {
+    await setDoc(doc(db, 'crmSyncLogs', id), {
+      ...payload,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      ...payload,
+      createdAt: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchAllCrmSyncLogs(): Promise<CrmSyncLogRecord[]> {
+  if (isMockMode || !db) {
+    const stored = readMockList<CrmSyncLogRecord>(MOCK_STORAGE_KEYS.CRM_SYNC_LOGS, []);
+    return stored
+      .map((item) => ({
+        ...item,
+        createdAt: parseTimestamp(item.createdAt),
+      }))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  const path = 'crmSyncLogs';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => parseCrmSyncLogDoc(d.id, d.data()));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Outbound Webhooks & Delivery Logs (Admin-Only)
+// -----------------------------------------------------------------------------
+export interface WebhookEndpointInput {
+  id?: string;
+  name: string;
+  url: string;
+  events: WebhookEventType[];
+  isActive: boolean;
+  signingSecret?: string;
+}
+
+const VALID_WEBHOOK_EVENTS_SET = new Set<WebhookEventType>([
+  'saas.purchase.submitted',
+  'saas.purchase.verified',
+  'saas.trial.started',
+  'lead.created',
+  'lead.crm_synced',
+]);
+
+function normalizeWebhookEvents(raw: unknown): WebhookEventType[] {
+  if (!Array.isArray(raw)) return [];
+  const filtered = Array.from(
+    new Set(
+      raw.filter(
+        (item): item is WebhookEventType =>
+          typeof item === 'string' && VALID_WEBHOOK_EVENTS_SET.has(item as WebhookEventType),
+      ),
+    ),
+  );
+  return filtered.slice(0, 5);
+}
+
+function parseWebhookEndpointDoc(id: string, data: Record<string, unknown>): WebhookEndpointRecord {
+  const secret = String(data.signingSecret ?? '');
+  return {
+    id: String(data.id ?? id),
+    name: String(data.name ?? 'Webhook Endpoint'),
+    url: String(data.url ?? ''),
+    events: normalizeWebhookEvents(data.events),
+    isActive: data.isActive !== false,
+    maskedSecret:
+      typeof data.maskedSecret === 'string' && data.maskedSecret
+        ? data.maskedSecret
+        : maskWebhookSecret(secret),
+    signingSecret: secret,
+    ...(typeof data.lastStatusCode === 'number' ? { lastStatusCode: data.lastStatusCode } : {}),
+    ...(data.lastTriggeredAt ? { lastTriggeredAt: parseTimestamp(data.lastTriggeredAt) } : {}),
+    successCount: Number(data.successCount ?? 0),
+    failureCount: Number(data.failureCount ?? 0),
+    createdAt: parseTimestamp(data.createdAt),
+    updatedAt: parseTimestamp(data.updatedAt),
+  };
+}
+
+function parseWebhookDeliveryDoc(id: string, data: Record<string, unknown>): WebhookDeliveryRecord {
+  const rawEvent = String(data.eventType ?? 'saas.purchase.submitted');
+  const eventType: WebhookEventType = VALID_WEBHOOK_EVENTS_SET.has(rawEvent as WebhookEventType)
+    ? (rawEvent as WebhookEventType)
+    : 'saas.purchase.submitted';
+  const status: WebhookDeliveryStatus = data.status === 'failed' ? 'failed' : 'delivered';
+  return {
+    id: String(data.id ?? id),
+    endpointId: String(data.endpointId ?? ''),
+    endpointName: String(data.endpointName ?? 'Webhook'),
+    endpointUrl: String(data.endpointUrl ?? ''),
+    eventType,
+    status,
+    ...(typeof data.httpStatus === 'number' ? { httpStatus: data.httpStatus } : {}),
+    ...(typeof data.durationMs === 'number' ? { durationMs: data.durationMs } : {}),
+    payloadPreview: String(data.payloadPreview ?? '{}'),
+    ...(typeof data.errorMessage === 'string' && data.errorMessage
+      ? { errorMessage: data.errorMessage }
+      : {}),
+    isTest: Boolean(data.isTest),
+    createdAt: parseTimestamp(data.createdAt),
+  };
+}
+
+export async function fetchWebhookEndpoints(): Promise<WebhookEndpointRecord[]> {
+  if (isMockMode || !db) {
+    const stored = readMockList<WebhookEndpointRecord>(MOCK_STORAGE_KEYS.WEBHOOK_ENDPOINTS, []);
+    return stored
+      .map((item) => ({
+        ...item,
+        createdAt: parseTimestamp(item.createdAt),
+        updatedAt: parseTimestamp(item.updatedAt),
+        ...(item.lastTriggeredAt ? { lastTriggeredAt: parseTimestamp(item.lastTriggeredAt) } : {}),
+      }))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  const path = 'webhookEndpoints';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => parseWebhookEndpointDoc(d.id, d.data()));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveWebhookEndpoint(
+  input: WebhookEndpointInput,
+  isEdit: boolean,
+): Promise<{ endpoint: WebhookEndpointRecord; plainSecret?: string }> {
+  const id = input.id ? sanitizeId(input.id) : generateRecordId('wh');
+  const now = new Date();
+  const cleanName = truncateStr(input.name, SCHEMA_LIMITS.WEBHOOK_NAME_MAX);
+  const cleanUrl = truncateStr(input.url, SCHEMA_LIMITS.WEBHOOK_URL_MAX);
+  const events = normalizeWebhookEvents(input.events);
+
+  if (cleanName.length < 2) {
+    throw new Error('Endpoint name must be at least 2 characters.');
+  }
+  if (!/^https:\/\/[^\s/$.?#].[^\s]*$/.test(cleanUrl)) {
+    throw new Error('Webhook URL must be a valid public HTTPS URL.');
+  }
+  if (events.length === 0) {
+    throw new Error('Select at least one outbound event subscription.');
+  }
+
+  const providedSecret = truncateStr(input.signingSecret, SCHEMA_LIMITS.WEBHOOK_SECRET_MAX);
+  let resolvedSecret = providedSecret;
+  let generatedPlainSecret: string | undefined;
+
+  if (!isEdit && resolvedSecret.length < 16) {
+    resolvedSecret = generateWebhookSigningSecret();
+    generatedPlainSecret = resolvedSecret;
+  }
+
+  if (isMockMode || !db) {
+    const existingList = readMockList<WebhookEndpointRecord>(MOCK_STORAGE_KEYS.WEBHOOK_ENDPOINTS, []);
+    const existingItem = existingList.find((ep) => ep.id === id);
+    const finalSecret =
+      resolvedSecret.length >= 16
+        ? resolvedSecret
+        : existingItem?.signingSecret || generateWebhookSigningSecret();
+    if (!existingItem && !generatedPlainSecret) {
+      generatedPlainSecret = finalSecret;
+    }
+    const record: WebhookEndpointRecord = {
+      id,
+      name: cleanName,
+      url: cleanUrl,
+      events,
+      isActive: input.isActive,
+      maskedSecret: maskWebhookSecret(finalSecret),
+      signingSecret: finalSecret,
+      ...(typeof existingItem?.lastStatusCode === 'number'
+        ? { lastStatusCode: existingItem.lastStatusCode }
+        : {}),
+      ...(existingItem?.lastTriggeredAt ? { lastTriggeredAt: existingItem.lastTriggeredAt } : {}),
+      successCount: existingItem?.successCount ?? 0,
+      failureCount: existingItem?.failureCount ?? 0,
+      createdAt: existingItem?.createdAt ?? now,
+      updatedAt: now,
+    };
+    const nextList = isEdit
+      ? existingList.map((ep) => (ep.id === id ? record : ep))
+      : [record, ...existingList];
+    writeMockList(MOCK_STORAGE_KEYS.WEBHOOK_ENDPOINTS, nextList);
+    return { endpoint: record, plainSecret: generatedPlainSecret };
+  }
+
+  const path = `webhookEndpoints/${id}`;
+  try {
+    if (isEdit) {
+      const existingSnap = await getDoc(doc(db, 'webhookEndpoints', id));
+      const existingData = existingSnap.exists()
+        ? (existingSnap.data() as Record<string, unknown>)
+        : {};
+      const finalSecret =
+        resolvedSecret.length >= 16
+          ? resolvedSecret
+          : String(existingData.signingSecret ?? '') || generateWebhookSigningSecret();
+      const maskedSecret = maskWebhookSecret(finalSecret);
+      const updatePayload: Record<string, unknown> = {
+        id,
+        name: cleanName,
+        url: cleanUrl,
+        events,
+        isActive: Boolean(input.isActive),
+        maskedSecret,
+        signingSecret: finalSecret,
+        successCount: Number(existingData.successCount ?? 0),
+        failureCount: Number(existingData.failureCount ?? 0),
+        createdAt: existingData.createdAt ?? serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof existingData.lastStatusCode === 'number') {
+        updatePayload.lastStatusCode = existingData.lastStatusCode;
+      }
+      if (existingData.lastTriggeredAt) {
+        updatePayload.lastTriggeredAt = existingData.lastTriggeredAt;
+      }
+      await setDoc(doc(db, 'webhookEndpoints', id), updatePayload);
+      return {
+        endpoint: {
+          id,
+          name: cleanName,
+          url: cleanUrl,
+          events,
+          isActive: Boolean(input.isActive),
+          maskedSecret,
+          signingSecret: finalSecret,
+          ...(typeof existingData.lastStatusCode === 'number'
+            ? { lastStatusCode: existingData.lastStatusCode }
+            : {}),
+          ...(existingData.lastTriggeredAt
+            ? { lastTriggeredAt: parseTimestamp(existingData.lastTriggeredAt) }
+            : {}),
+          successCount: Number(existingData.successCount ?? 0),
+          failureCount: Number(existingData.failureCount ?? 0),
+          createdAt: existingData.createdAt ? parseTimestamp(existingData.createdAt) : now,
+          updatedAt: now,
+        },
+        plainSecret: generatedPlainSecret,
+      };
+    }
+
+    const maskedSecret = maskWebhookSecret(resolvedSecret);
+    await setDoc(doc(db, 'webhookEndpoints', id), {
+      id,
+      name: cleanName,
+      url: cleanUrl,
+      events,
+      isActive: Boolean(input.isActive),
+      maskedSecret,
+      signingSecret: resolvedSecret,
+      successCount: 0,
+      failureCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      endpoint: {
+        id,
+        name: cleanName,
+        url: cleanUrl,
+        events,
+        isActive: Boolean(input.isActive),
+        maskedSecret,
+        signingSecret: resolvedSecret,
+        successCount: 0,
+        failureCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      plainSecret: generatedPlainSecret ?? resolvedSecret,
+    };
+  } catch (error) {
+    handleFirestoreError(error, isEdit ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function toggleWebhookEndpoint(
+  endpoint: WebhookEndpointRecord,
+  isActive: boolean,
+): Promise<WebhookEndpointRecord> {
+  const res = await saveWebhookEndpoint(
+    {
+      id: endpoint.id,
+      name: endpoint.name,
+      url: endpoint.url,
+      events: endpoint.events,
+      isActive,
+      signingSecret: endpoint.signingSecret,
+    },
+    true,
+  );
+  return res.endpoint;
+}
+
+export async function rotateWebhookEndpointSecret(
+  endpoint: WebhookEndpointRecord,
+): Promise<{ endpoint: WebhookEndpointRecord; plainSecret: string }> {
+  const nextSecret = generateWebhookSigningSecret();
+  const res = await saveWebhookEndpoint(
+    {
+      id: endpoint.id,
+      name: endpoint.name,
+      url: endpoint.url,
+      events: endpoint.events,
+      isActive: endpoint.isActive,
+      signingSecret: nextSecret,
+    },
+    true,
+  );
+  return { endpoint: res.endpoint, plainSecret: nextSecret };
+}
+
+export async function deleteWebhookEndpoint(endpointId: string): Promise<void> {
+  const id = sanitizeId(endpointId);
+  if (isMockMode || !db) {
+    const existing = readMockList<WebhookEndpointRecord>(MOCK_STORAGE_KEYS.WEBHOOK_ENDPOINTS, []);
+    writeMockList(
+      MOCK_STORAGE_KEYS.WEBHOOK_ENDPOINTS,
+      existing.filter((ep) => ep.id !== id),
+    );
+    return;
+  }
+
+  const path = `webhookEndpoints/${id}`;
+  try {
+    await deleteDoc(doc(db, 'webhookEndpoints', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchWebhookDeliveries(): Promise<WebhookDeliveryRecord[]> {
+  if (isMockMode || !db) {
+    const stored = readMockList<WebhookDeliveryRecord>(MOCK_STORAGE_KEYS.WEBHOOK_DELIVERIES, []);
+    return stored
+      .map((item) => ({
+        ...item,
+        createdAt: parseTimestamp(item.createdAt),
+      }))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  const path = 'webhookDeliveries';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => parseWebhookDeliveryDoc(d.id, d.data()));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function recordWebhookDeliveryLog(
+  delivery: WebhookDeliveryRecord,
+): Promise<WebhookDeliveryRecord> {
+  const id = sanitizeId(delivery.id);
+  const endpointId = sanitizeId(delivery.endpointId);
+  const endpointName = truncateStr(delivery.endpointName, SCHEMA_LIMITS.WEBHOOK_NAME_MAX) || 'Webhook';
+  const endpointUrl = truncateStr(delivery.endpointUrl, SCHEMA_LIMITS.WEBHOOK_URL_MAX);
+  const payloadPreview =
+    truncateStr(delivery.payloadPreview, SCHEMA_LIMITS.WEBHOOK_PAYLOAD_PREVIEW_MAX) || '{}';
+  const errorMessage = delivery.errorMessage
+    ? truncateStr(delivery.errorMessage, SCHEMA_LIMITS.WEBHOOK_ERROR_MAX)
+    : undefined;
+
+  if (isMockMode || !db) {
+    const existing = readMockList<WebhookDeliveryRecord>(MOCK_STORAGE_KEYS.WEBHOOK_DELIVERIES, []);
+    const record: WebhookDeliveryRecord = {
+      ...delivery,
+      id,
+      endpointId,
+      endpointName,
+      endpointUrl,
+      payloadPreview,
+      ...(errorMessage ? { errorMessage } : {}),
+    };
+    writeMockList(MOCK_STORAGE_KEYS.WEBHOOK_DELIVERIES, [record, ...existing].slice(0, 150));
+    return record;
+  }
+
+  const path = `webhookDeliveries/${id}`;
+  try {
+    const payload: Record<string, unknown> = {
+      id,
+      endpointId,
+      endpointName,
+      endpointUrl,
+      eventType: delivery.eventType,
+      status: delivery.status,
+      payloadPreview,
+      isTest: Boolean(delivery.isTest),
+      createdAt: serverTimestamp(),
+    };
+    if (typeof delivery.httpStatus === 'number' && Number.isFinite(delivery.httpStatus)) {
+      payload.httpStatus = Math.min(999, Math.max(0, Math.round(delivery.httpStatus)));
+    }
+    if (typeof delivery.durationMs === 'number' && Number.isFinite(delivery.durationMs)) {
+      payload.durationMs = Math.min(60000, Math.max(0, Math.round(delivery.durationMs)));
+    }
+    if (errorMessage) {
+      payload.errorMessage = errorMessage;
+    }
+
+    await setDoc(doc(db, 'webhookDeliveries', id), payload);
+    return {
+      ...delivery,
+      id,
+      endpointId,
+      endpointName,
+      endpointUrl,
+      payloadPreview,
+      ...(errorMessage ? { errorMessage } : {}),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}

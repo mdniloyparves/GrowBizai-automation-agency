@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
+  BookmarkCheck,
+  BookmarkPlus,
   Calculator,
   Check,
   CheckCircle2,
@@ -15,17 +17,23 @@ import {
   RotateCcw,
   TrendingUp,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { isMockMode } from '../lib/firebase';
 import {
   downloadCrmExportCsv,
   fetchCrmStatus,
+  fetchRoiProjectionSeries,
   syncLeadToCrms,
   type CrmStatusResponse,
   type CrmSyncResponse,
   type CrmTarget,
+  type RoiProjectionMonthPoint,
 } from '../services/crmSyncService';
-import { submitLead } from '../services/firestoreService';
+import { saveRoiReport, submitLead } from '../services/firestoreService';
 import { DISPOSABLE_EMAIL_ERROR_MESSAGE, isDisposableEmail } from '../utils/emailValidation';
 import { exportRoiSummaryPdf } from '../utils/roiPdfExport';
+import { MotionReveal } from './MotionGraphics';
+import { RoiProjectionChart } from './RoiProjectionChart';
 
 export interface RoiEstimateSummary {
   presetLabel: string;
@@ -183,6 +191,7 @@ interface AiRoiCalculatorProps {
 }
 
 export function AiRoiCalculator({ onApplyToConsultation }: AiRoiCalculatorProps) {
+  const { profile, emailVerified } = useAuth();
   const defaultPreset = WORKFLOW_PRESETS[0];
 
   const [activePresetId, setActivePresetId] = useState<string>(defaultPreset.id);
@@ -373,6 +382,17 @@ export function AiRoiCalculator({ onApplyToConsultation }: AiRoiCalculatorProps)
     'hubspot',
     'salesforce',
   ]);
+  const [serverProjectionSeries, setServerProjectionSeries] = useState<
+    RoiProjectionMonthPoint[] | null
+  >(null);
+  const [savingScenario, setSavingScenario] = useState(false);
+  const [savedReportState, setSavedReportState] = useState<{
+    id: string;
+    title: string;
+    signature: string;
+  } | null>(null);
+  const [saveReportError, setSaveReportError] = useState<string | null>(null);
+  const [scenarioTitle, setScenarioTitle] = useState('');
   const [emailResult, setEmailResult] = useState<{
     email: string;
     delivered: boolean;
@@ -399,6 +419,27 @@ export function AiRoiCalculator({ onApplyToConsultation }: AiRoiCalculatorProps)
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void fetchRoiProjectionSeries({
+        teamSize,
+        weeklyHoursPerPerson,
+        hourlyRate,
+        automationPct,
+        planId: selectedPlanId,
+      }).then((res) => {
+        if (active && res?.series) {
+          setServerProjectionSeries(res.series);
+        }
+      });
+    }, 180);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [teamSize, weeklyHoursPerPerson, hourlyRate, automationPct, selectedPlanId]);
 
   const toggleCrmTarget = (target: CrmTarget) => {
     setSelectedCrmTargets((prev) =>
@@ -484,6 +525,7 @@ export function AiRoiCalculator({ onApplyToConsultation }: AiRoiCalculatorProps)
           ? syncLeadToCrms({
               source: 'roi_calculator',
               targets: selectedCrmTargets,
+              projectedNetMonthlySavings: metrics.netMonthlySavings,
               contact: {
                 email: trimmedEmail,
                 name: leadName,
@@ -579,6 +621,60 @@ export function AiRoiCalculator({ onApplyToConsultation }: AiRoiCalculatorProps)
     window.setTimeout(() => setPdfExported(false), 2200);
   };
 
+  const canSaveToDashboard = Boolean(
+    profile && (isMockMode || emailVerified),
+  );
+
+  const handleSaveToDashboard = async () => {
+    if (!profile) return;
+    if (!isMockMode && !emailVerified) {
+      setSaveReportError('Verify your email first to save ROI scenarios to your Client Portal.');
+      return;
+    }
+
+    setSaveReportError(null);
+    setSavingScenario(true);
+    try {
+      const resolvedTitle =
+        scenarioTitle.trim() ||
+        `${activePreset.label} · ${selectedPlan.shortLabel}`;
+      const saved = await saveRoiReport({
+        userId: profile.uid,
+        userEmail: profile.email,
+        title: resolvedTitle,
+        presetId: activePreset.id,
+        presetLabel: activePreset.label,
+        planId: selectedPlan.id,
+        planLabel: selectedPlan.label,
+        planMonthlyCost: selectedPlan.monthlyCost,
+        teamSize,
+        weeklyHoursPerPerson,
+        hourlyRate,
+        automationPct,
+        manualMonthlyHours: metrics.manualMonthlyHours,
+        manualMonthlyCost: metrics.manualMonthlyCost,
+        hoursSavedMonthly: metrics.hoursSavedMonthly,
+        grossMonthlySavings: metrics.grossMonthlySavings,
+        netMonthlySavings: metrics.netMonthlySavings,
+        annualNetSavings: metrics.annualNetSavings,
+        paybackDays: metrics.paybackDays,
+        roiPercent: metrics.roiPercent,
+      });
+      setSavedReportState({
+        id: saved.id,
+        title: saved.title,
+        signature: currentSignature,
+      });
+      setScenarioTitle('');
+    } catch (err) {
+      setSaveReportError(
+        err instanceof Error ? err.message : 'Unable to save ROI scenario to your dashboard.',
+      );
+    } finally {
+      setSavingScenario(false);
+    }
+  };
+
   return (
     <section
       id="roi-calculator"
@@ -587,7 +683,7 @@ export function AiRoiCalculator({ onApplyToConsultation }: AiRoiCalculatorProps)
     >
       <div className="max-w-7xl mx-auto px-6 py-20">
         {/* Section Heading & Workflow Presets */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
+        <MotionReveal className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
           <div className="max-w-2xl">
             <div className="inline-flex items-center gap-2 text-xs font-medium text-[#10B981] mb-2">
               <Calculator className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -611,7 +707,7 @@ export function AiRoiCalculator({ onApplyToConsultation }: AiRoiCalculatorProps)
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
             Reset Defaults
           </button>
-        </div>
+        </MotionReveal>
 
         {/* Workflow Presets Row */}
         <div
@@ -1258,42 +1354,118 @@ export function AiRoiCalculator({ onApplyToConsultation }: AiRoiCalculatorProps)
                 )}
               </div>
 
-              {/* Action Footer */}
-              <div className="mt-6 pt-6 border-t border-slate-800/80 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleSendEstimate}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 text-xs font-semibold btn-primary-glow rounded-lg whitespace-nowrap min-h-[42px]"
-                >
-                  Book Audit With This Estimate
-                  <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportPdf}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-3 text-xs font-medium btn-secondary-glass rounded-lg whitespace-nowrap shrink-0 min-h-[42px]"
-                >
-                  {pdfExported ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0" aria-hidden="true" />
-                      <span>PDF Downloaded</span>
-                    </>
-                  ) : (
-                    <>
-                      <FileDown className="w-3.5 h-3.5 text-[#FBBF24] shrink-0" aria-hidden="true" />
-                      <span>Export PDF</span>
-                    </>
+              {/* Save Scenario & Action Footer */}
+              <div className="mt-6 pt-6 border-t border-slate-800/80 space-y-3">
+                {profile && (
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={scenarioTitle}
+                      onChange={(e) => setScenarioTitle(e.target.value)}
+                      placeholder={`Scenario name (default: ${activePreset.label})`}
+                      aria-label="Custom ROI scenario title"
+                      className="flex-1 px-3 py-2 text-xs input-obsidian rounded-lg min-h-[38px]"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingScenario || !canSaveToDashboard}
+                      onClick={() => void handleSaveToDashboard()}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#10B981]/15 border border-[#10B981]/45 text-[#10B981] hover:bg-[#10B981]/25 transition-colors whitespace-nowrap shrink-0 min-h-[38px] disabled:opacity-50"
+                    >
+                      {savedReportState?.signature === currentSignature ? (
+                        <>
+                          <BookmarkCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Saved to Portal</span>
+                        </>
+                      ) : (
+                        <>
+                          <BookmarkPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{savingScenario ? 'Saving...' : 'Save to Dashboard'}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                {saveReportError && (
+                  <p role="alert" className="text-xs text-rose-400">
+                    {saveReportError}
+                  </p>
+                )}
+
+                {savedReportState && (
+                  <p className="text-xs text-[#10B981] flex flex-wrap items-center gap-2">
+                    <span>Saved “{savedReportState.title}”.</span>
+                    <Link
+                      to="/dashboard#roi-scenarios"
+                      className="font-semibold text-[#FBBF24] hover:underline"
+                    >
+                      Compare in Client Dashboard →
+                    </Link>
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleSendEstimate}
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 text-xs font-semibold btn-primary-glow rounded-lg whitespace-nowrap min-h-[42px]"
+                  >
+                    Book Audit With This Estimate
+                    <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportPdf}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-3 text-xs font-medium btn-secondary-glass rounded-lg whitespace-nowrap shrink-0 min-h-[42px]"
+                  >
+                    {pdfExported ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0" aria-hidden="true" />
+                        <span>PDF Downloaded</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileDown className="w-3.5 h-3.5 text-[#FBBF24] shrink-0" aria-hidden="true" />
+                        <span>Export PDF</span>
+                      </>
+                    )}
+                  </button>
+                  {!profile && (
+                    <Link
+                      to="/login"
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-3 text-xs font-medium btn-secondary-glass rounded-lg whitespace-nowrap shrink-0 min-h-[42px]"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5 text-[#10B981] shrink-0" aria-hidden="true" />
+                      <span>Sign In to Save</span>
+                    </Link>
                   )}
-                </button>
-                <Link
-                  to="/pricing"
-                  className="inline-flex items-center justify-center px-4 py-3 text-xs font-medium btn-secondary-glass rounded-lg whitespace-nowrap shrink-0 min-h-[42px]"
-                >
-                  Compare Plans
-                </Link>
+                  <Link
+                    to="/pricing"
+                    className="inline-flex items-center justify-center px-4 py-3 text-xs font-medium btn-secondary-glass rounded-lg whitespace-nowrap shrink-0 min-h-[42px]"
+                  >
+                    Compare Plans
+                  </Link>
+                </div>
               </div>
             </div>
           </div>
+
+          {/* Interactive Current vs. AI-Automated Benchmark Chart */}
+          <RoiProjectionChart
+            manualMonthlyCost={metrics.manualMonthlyCost}
+            postAutomationMonthlyCost={metrics.postAutomationMonthlyCost}
+            grossMonthlySavings={metrics.grossMonthlySavings}
+            netMonthlySavings={metrics.netMonthlySavings}
+            manualMonthlyHours={metrics.manualMonthlyHours}
+            hoursSavedMonthly={metrics.hoursSavedMonthly}
+            planMonthlyCost={selectedPlan.monthlyCost}
+            automationPct={automationPct}
+            paybackDays={metrics.paybackDays}
+            planLabel={selectedPlan.shortLabel}
+            serverSeries={serverProjectionSeries}
+          />
         </div>
       </div>
     </section>

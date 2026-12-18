@@ -727,13 +727,18 @@ export function AirtmPaymentPanel({
                 </span>
                 <span className="font-mono tabular-nums text-xs font-semibold text-[#10B981]">
                   Amount Due: ${totalAmountUsd.toLocaleString()} USD (
-                  {billingCycle === 'YEARLY' ? 'Yearly' : 'Monthly'})
+                  {billingCycle === 'LIFETIME'
+                    ? 'One-Time / Lifetime'
+                    : billingCycle === 'YEARLY'
+                      ? 'Yearly'
+                      : 'Monthly'}
+                  )
                 </span>
               </div>
               <p className="text-xs text-slate-200 leading-relaxed">
                 {isWalletGateway
-                  ? `Send the subscription amount via ${activeGatewayLabel} to ${BKASH_NAGAD_NUMBER}, then enter your ${activeGatewayLabel} number and Transaction ID (TrxID) below.`
-                  : 'Send the subscription amount to the AirTM email above, then enter your Transaction ID / Reference Number and your AirTM email below to confirm your payment.'}
+                  ? `Send the ${billingCycle === 'LIFETIME' ? 'one-time lifetime' : 'subscription'} amount via ${activeGatewayLabel} to ${BKASH_NAGAD_NUMBER}, then enter your ${activeGatewayLabel} number and Transaction ID (TrxID) below.`
+                  : `Send the ${billingCycle === 'LIFETIME' ? 'one-time lifetime' : 'subscription'} amount to the AirTM email above, then enter your Transaction ID / Reference Number and your AirTM email below to confirm your payment.`}
               </p>
             </div>
 

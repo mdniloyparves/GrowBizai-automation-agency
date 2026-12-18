@@ -1421,3 +1421,30 @@ export function getPlansForProduct(
   return saasOnly.slice(0, 3);
 }
 
+export const PRODUCT_LIFETIME_PRICES: Record<string, number> = {
+  'medicore-hms': 599,
+  'flowsync-crm': 349,
+  'lexvault-ai': 199,
+  omnibot: 149,
+  neurallead: 149,
+  'ai-ecommerce-content-studio': 299,
+  'personal-ai-assistant': 299,
+  describoai: 129,
+  'leadflow-ai': 149,
+  'billflow-ai': 149,
+  'clipforge-ai': 179,
+  'voxflow-ai': 149,
+  'eduflow-ai': 299,
+  'coachpulse-ai': 149,
+  'growbiz-erp': 599,
+  'growbiz-keyword-pro': 129,
+};
+
+export function getProductLifetimePrice(productId: string | undefined): number | null {
+  if (!productId) return null;
+  return typeof PRODUCT_LIFETIME_PRICES[productId] === 'number'
+    ? PRODUCT_LIFETIME_PRICES[productId]
+    : null;
+}
+
+

@@ -273,7 +273,7 @@
         },
         "billingCycle": {
           "type": "string",
-          "enum": ["MONTHLY", "YEARLY"]
+          "enum": ["MONTHLY", "YEARLY", "LIFETIME"]
         },
         "amountUsd": {
           "type": "number"
@@ -737,7 +737,7 @@
         },
         "billingCycle": {
           "type": "string",
-          "enum": ["MONTHLY", "YEARLY"]
+          "enum": ["MONTHLY", "YEARLY", "LIFETIME"]
         },
         "amountUsd": {
           "type": "number"
@@ -838,6 +838,340 @@
         }
       },
       "required": ["id", "userId", "productId", "createdAt"]
+    },
+    "RoiReport": {
+      "title": "RoiReport",
+      "description": "Saved ROI automation scenario report owned by an authenticated user for comparison in the Client Portal.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "presetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "presetLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["saas-starter", "growth-suite", "agency-sprint"]
+        },
+        "planLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "planMonthlyCost": { "type": "number" },
+        "teamSize": { "type": "number" },
+        "weeklyHoursPerPerson": { "type": "number" },
+        "hourlyRate": { "type": "number" },
+        "automationPct": { "type": "number" },
+        "manualMonthlyHours": { "type": "number" },
+        "manualMonthlyCost": { "type": "number" },
+        "hoursSavedMonthly": { "type": "number" },
+        "grossMonthlySavings": { "type": "number" },
+        "netMonthlySavings": { "type": "number" },
+        "annualNetSavings": { "type": "number" },
+        "paybackDays": { "type": "number" },
+        "roiPercent": { "type": "number" },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userEmail",
+        "title",
+        "presetId",
+        "presetLabel",
+        "planId",
+        "planLabel",
+        "planMonthlyCost",
+        "teamSize",
+        "weeklyHoursPerPerson",
+        "hourlyRate",
+        "automationPct",
+        "manualMonthlyHours",
+        "manualMonthlyCost",
+        "hoursSavedMonthly",
+        "grossMonthlySavings",
+        "netMonthlySavings",
+        "annualNetSavings",
+        "paybackDays",
+        "roiPercent",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CrmSyncLog": {
+      "title": "CrmSyncLog",
+      "description": "Audit log of HubSpot and Salesforce CRM lead synchronization events visible exclusively to Super Admins.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["roi_calculator", "consultation", "admin_sync"]
+        },
+        "contactEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "contactName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "serviceInterest": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "budgetRange": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "hubspotStatus": {
+          "type": "string",
+          "enum": ["synced", "not_configured", "error", "skipped"]
+        },
+        "salesforceStatus": {
+          "type": "string",
+          "enum": ["synced", "not_configured", "error", "skipped"]
+        },
+        "hubspotRecordId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "salesforceRecordId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "projectedNetMonthlySavings": {
+          "type": "number"
+        },
+        "summaryMessage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "contactEmail",
+        "contactName",
+        "serviceInterest",
+        "budgetRange",
+        "hubspotStatus",
+        "salesforceStatus",
+        "summaryMessage",
+        "createdAt"
+      ]
+    },
+    "WebhookEndpoint": {
+      "title": "WebhookEndpoint",
+      "description": "Admin-managed outbound HTTPS webhook subscription for real-time SaaS purchase and lead sync events.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "url": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 300,
+          "pattern": "^https://[^\\s/$.?#].[^\\s]*$"
+        },
+        "events": {
+          "type": "array"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "maskedSecret": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 40
+        },
+        "signingSecret": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 160
+        },
+        "lastStatusCode": {
+          "type": "number"
+        },
+        "lastTriggeredAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "successCount": {
+          "type": "number"
+        },
+        "failureCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "url",
+        "events",
+        "isActive",
+        "maskedSecret",
+        "signingSecret",
+        "successCount",
+        "failureCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WebhookDelivery": {
+      "title": "WebhookDelivery",
+      "description": "Audit log of outbound webhook delivery attempts, HTTP status codes, and latency metrics.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "endpointId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "endpointName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "endpointUrl": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 300,
+          "pattern": "^https://[^\\s/$.?#].[^\\s]*$"
+        },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "saas.purchase.submitted",
+            "saas.purchase.verified",
+            "saas.trial.started",
+            "lead.created",
+            "lead.crm_synced"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["delivered", "failed"]
+        },
+        "httpStatus": {
+          "type": "number"
+        },
+        "durationMs": {
+          "type": "number"
+        },
+        "payloadPreview": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4000
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "isTest": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "endpointId",
+        "endpointName",
+        "endpointUrl",
+        "eventType",
+        "status",
+        "payloadPreview",
+        "isTest",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -883,7 +1217,7 @@
     },
     "/userAIQuota/{quotaId}": {
       "schema": { "$ref": "#/entities/UserAIQuota" },
-      "description": "Per-user AI Assistant plan tier, monthly message allowance, usage count, and access switch."
+      "description": "Per-user AI Assistant plan tier, monthly message allowance, usage counter, and access switch."
     },
     "/airtmPayments/{paymentId}": {
       "schema": { "$ref": "#/entities/AirtmPaymentRequest" },
@@ -892,6 +1226,22 @@
     "/trialClaims/{claimId}": {
       "schema": { "$ref": "#/entities/TrialClaim" },
       "description": "Immutable per-account and per-hashed-email trial claim markers preventing repeat 14-day free trials."
+    },
+    "/roiReports/{reportId}": {
+      "schema": { "$ref": "#/entities/RoiReport" },
+      "description": "Saved ROI automation scenario snapshots owned by verified users for Client Portal comparison."
+    },
+    "/crmSyncLogs/{logId}": {
+      "schema": { "$ref": "#/entities/CrmSyncLog" },
+      "description": "CRM synchronization audit logs strictly readable and manageable only by Super Admins."
+    },
+    "/webhookEndpoints/{endpointId}": {
+      "schema": { "$ref": "#/entities/WebhookEndpoint" },
+      "description": "Outbound HTTPS webhook subscriptions and HMAC signing configuration isolated exclusively to Super Admins."
+    },
+    "/webhookDeliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/WebhookDelivery" },
+      "description": "Outbound webhook delivery telemetry and signed dispatch audit logs strictly isolated to Super Admins."
     }
   }
 }

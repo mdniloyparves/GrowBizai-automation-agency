@@ -188,7 +188,7 @@ service cloud.firestore {
         data.appUrl is string && data.appUrl.size() >= 1 && data.appUrl.size() <= 300 &&
         isValidId(data.planId) &&
         data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 100 &&
-        data.billingCycle in ['MONTHLY', 'YEARLY'] &&
+        data.billingCycle in ['MONTHLY', 'YEARLY', 'LIFETIME'] &&
         data.amountUsd is number && data.amountUsd >= 0 && data.amountUsd <= 1000000 &&
         data.status in ['PENDING', 'TRIAL', 'TRIAL_ACTIVE', 'ACTIVE', 'EXPIRED', 'CANCELLED'] &&
         (!('paymentMethod' in data) || data.paymentMethod in ['AIRTM', 'BKASH', 'NAGAD', 'FREE_TRIAL']) &&
@@ -236,7 +236,7 @@ service cloud.firestore {
         data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 120 &&
         isValidId(data.planId) &&
         data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 100 &&
-        data.billingCycle in ['MONTHLY', 'YEARLY'] &&
+        data.billingCycle in ['MONTHLY', 'YEARLY', 'LIFETIME'] &&
         data.amountUsd is number && data.amountUsd >= 0 && data.amountUsd <= 1000000 &&
         (!('paymentMethod' in data) || data.paymentMethod in ['AIRTM', 'BKASH', 'NAGAD']) &&
         (
@@ -371,6 +371,153 @@ service cloud.firestore {
         data.messages_used is number && data.messages_used >= 0 && data.messages_used <= 1000000 &&
         data.is_enabled is bool &&
         data.updated_at is timestamp;
+    }
+
+    function isValidRoiReport(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userEmail', 'title', 'presetId', 'presetLabel',
+          'planId', 'planLabel', 'planMonthlyCost', 'teamSize',
+          'weeklyHoursPerPerson', 'hourlyRate', 'automationPct',
+          'manualMonthlyHours', 'manualMonthlyCost', 'hoursSavedMonthly',
+          'grossMonthlySavings', 'netMonthlySavings', 'annualNetSavings',
+          'paybackDays', 'roiPercent', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'userEmail', 'title', 'presetId', 'presetLabel',
+          'planId', 'planLabel', 'planMonthlyCost', 'teamSize',
+          'weeklyHoursPerPerson', 'hourlyRate', 'automationPct',
+          'manualMonthlyHours', 'manualMonthlyCost', 'hoursSavedMonthly',
+          'grossMonthlySavings', 'netMonthlySavings', 'annualNetSavings',
+          'paybackDays', 'roiPercent', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidEmail(data.userEmail) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.presetId is string && data.presetId.size() >= 1 && data.presetId.size() <= 60 &&
+        data.presetLabel is string && data.presetLabel.size() >= 2 && data.presetLabel.size() <= 100 &&
+        data.planId in ['saas-starter', 'growth-suite', 'agency-sprint'] &&
+        data.planLabel is string && data.planLabel.size() >= 2 && data.planLabel.size() <= 100 &&
+        data.planMonthlyCost is number && data.planMonthlyCost >= 0 && data.planMonthlyCost <= 100000 &&
+        data.teamSize is number && data.teamSize >= 1 && data.teamSize <= 50 &&
+        data.weeklyHoursPerPerson is number && data.weeklyHoursPerPerson >= 2 && data.weeklyHoursPerPerson <= 40 &&
+        data.hourlyRate is number && data.hourlyRate >= 10 && data.hourlyRate <= 120 &&
+        data.automationPct is number && data.automationPct >= 50 && data.automationPct <= 90 &&
+        data.manualMonthlyHours is number && data.manualMonthlyHours >= 0 && data.manualMonthlyHours <= 500000 &&
+        data.manualMonthlyCost is number && data.manualMonthlyCost >= 0 && data.manualMonthlyCost <= 50000000 &&
+        data.hoursSavedMonthly is number && data.hoursSavedMonthly >= 0 && data.hoursSavedMonthly <= 500000 &&
+        data.grossMonthlySavings is number && data.grossMonthlySavings >= 0 && data.grossMonthlySavings <= 50000000 &&
+        data.netMonthlySavings is number && data.netMonthlySavings >= -1000000 && data.netMonthlySavings <= 50000000 &&
+        data.annualNetSavings is number && data.annualNetSavings >= -12000000 && data.annualNetSavings <= 600000000 &&
+        data.paybackDays is number && data.paybackDays >= 0 && data.paybackDays <= 3650 &&
+        data.roiPercent is number && data.roiPercent >= -100 && data.roiPercent <= 100000 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCrmSyncLog(data) {
+      return data.keys().hasAll([
+          'id', 'source', 'contactEmail', 'contactName', 'serviceInterest',
+          'budgetRange', 'hubspotStatus', 'salesforceStatus', 'summaryMessage', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'source', 'contactEmail', 'contactName', 'company', 'serviceInterest',
+          'budgetRange', 'hubspotStatus', 'salesforceStatus', 'hubspotRecordId',
+          'salesforceRecordId', 'projectedNetMonthlySavings', 'summaryMessage', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.source in ['roi_calculator', 'consultation', 'admin_sync'] &&
+        isValidEmail(data.contactEmail) &&
+        !isDisposableEmail(data.contactEmail) &&
+        data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 120 &&
+        (!('company' in data) || (data.company is string && data.company.size() <= 140)) &&
+        data.serviceInterest is string && data.serviceInterest.size() >= 2 && data.serviceInterest.size() <= 100 &&
+        data.budgetRange is string && data.budgetRange.size() >= 1 && data.budgetRange.size() <= 80 &&
+        data.hubspotStatus in ['synced', 'not_configured', 'error', 'skipped'] &&
+        data.salesforceStatus in ['synced', 'not_configured', 'error', 'skipped'] &&
+        (!('hubspotRecordId' in data) || (data.hubspotRecordId is string && data.hubspotRecordId.size() <= 128)) &&
+        (!('salesforceRecordId' in data) || (data.salesforceRecordId is string && data.salesforceRecordId.size() <= 128)) &&
+        (!('projectedNetMonthlySavings' in data) || (data.projectedNetMonthlySavings is number && data.projectedNetMonthlySavings >= -1000000 && data.projectedNetMonthlySavings <= 50000000)) &&
+        data.summaryMessage is string && data.summaryMessage.size() >= 1 && data.summaryMessage.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidHttpsUrl(url) {
+      return url is string &&
+        url.size() >= 10 &&
+        url.size() <= 300 &&
+        url.matches('^https://[^\\s/$.?#].[^\\s]*$');
+    }
+
+    function isValidWebhookEventType(evt) {
+      return evt in [
+        'saas.purchase.submitted',
+        'saas.purchase.verified',
+        'saas.trial.started',
+        'lead.created',
+        'lead.crm_synced'
+      ];
+    }
+
+    function isValidWebhookEventsList(items) {
+      return items is list &&
+        items.size() >= 1 &&
+        items.size() <= 5 &&
+        isValidWebhookEventType(items[0]) &&
+        (items.size() < 2 || isValidWebhookEventType(items[1])) &&
+        (items.size() < 3 || isValidWebhookEventType(items[2])) &&
+        (items.size() < 4 || isValidWebhookEventType(items[3])) &&
+        (items.size() < 5 || isValidWebhookEventType(items[4]));
+    }
+
+    function isValidWebhookEndpoint(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'url', 'events', 'isActive', 'maskedSecret',
+          'signingSecret', 'successCount', 'failureCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'url', 'events', 'isActive', 'maskedSecret', 'signingSecret',
+          'lastStatusCode', 'lastTriggeredAt', 'successCount', 'failureCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        isValidHttpsUrl(data.url) &&
+        isValidWebhookEventsList(data.events) &&
+        data.isActive is bool &&
+        data.maskedSecret is string && data.maskedSecret.size() >= 8 && data.maskedSecret.size() <= 40 &&
+        data.signingSecret is string && data.signingSecret.size() >= 16 && data.signingSecret.size() <= 160 &&
+        (!('lastStatusCode' in data) || (data.lastStatusCode is number && data.lastStatusCode >= 0 && data.lastStatusCode <= 999)) &&
+        (!('lastTriggeredAt' in data) || data.lastTriggeredAt is timestamp) &&
+        data.successCount is number && data.successCount >= 0 && data.successCount <= 100000000 &&
+        data.failureCount is number && data.failureCount >= 0 && data.failureCount <= 100000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWebhookDelivery(data) {
+      return data.keys().hasAll([
+          'id', 'endpointId', 'endpointName', 'endpointUrl', 'eventType',
+          'status', 'payloadPreview', 'isTest', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'endpointId', 'endpointName', 'endpointUrl', 'eventType',
+          'status', 'httpStatus', 'durationMs', 'payloadPreview', 'errorMessage',
+          'isTest', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.endpointId) &&
+        data.endpointName is string && data.endpointName.size() >= 1 && data.endpointName.size() <= 100 &&
+        isValidHttpsUrl(data.endpointUrl) &&
+        isValidWebhookEventType(data.eventType) &&
+        data.status in ['delivered', 'failed'] &&
+        (!('httpStatus' in data) || (data.httpStatus is number && data.httpStatus >= 0 && data.httpStatus <= 999)) &&
+        (!('durationMs' in data) || (data.durationMs is number && data.durationMs >= 0 && data.durationMs <= 60000)) &&
+        data.payloadPreview is string && data.payloadPreview.size() >= 2 && data.payloadPreview.size() <= 4000 &&
+        (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 400)) &&
+        data.isTest is bool &&
+        data.createdAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -696,6 +843,64 @@ service cloud.firestore {
           )
         );
       allow delete: if isAdmin() && isValidId(quotaId);
+    }
+
+    match /roiReports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isVerified() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.userId == request.auth.uid);
+      allow create: if isVerified() && isValidId(reportId) && isValidRoiReport(incoming()) &&
+        incoming().id == reportId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(reportId) && isValidRoiReport(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().userEmail == existing().userEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(reportId) && (isAdmin() || (isVerified() && existing().userId == request.auth.uid));
+    }
+
+    match /crmSyncLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isValidCrmSyncLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    match /webhookEndpoints/{endpointId} {
+      allow get: if isAdmin() && isValidId(endpointId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(endpointId) && isValidWebhookEndpoint(incoming()) &&
+        incoming().id == endpointId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(endpointId) && isValidWebhookEndpoint(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(endpointId);
+    }
+
+    match /webhookDeliveries/{deliveryId} {
+      allow get: if isAdmin() && isValidId(deliveryId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(deliveryId) && isValidWebhookDelivery(incoming()) &&
+        incoming().id == deliveryId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(deliveryId);
     }
   }
 }

@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { MotionConfig } from 'motion/react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { GrowBizSalesAgentWidget } from './components/GrowBizSalesAgentWidget';
+import { ScrollProgressBar } from './components/MotionGraphics';
 import { Navbar } from './components/Navbar';
 import { ProductTrialAccessGuard } from './components/ProductTrialAccessGuard';
 import { ProtectedRoute } from './components/ProtectedRoute';
@@ -132,6 +134,7 @@ function AppShell() {
   return (
     <div className="min-h-screen flex flex-col bg-[#060B19] text-[#94A3B8]">
       <Navbar />
+      <ScrollProgressBar />
       <main className="flex-1">
         <Routes>
           <Route path="/" element={<HomePage />} />
@@ -183,6 +186,14 @@ function AppShell() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/admin/webhooks"
+            element={
+              <ProtectedRoute requireAdmin>
+                <AdminPage forcedTab="webhooks" />
+              </ProtectedRoute>
+            }
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
@@ -194,12 +205,14 @@ function AppShell() {
 
 export default function App() {
   return (
-    <ErrorBoundary>
-      <AuthProvider>
-        <BrowserRouter>
-          <AppShell />
-        </BrowserRouter>
-      </AuthProvider>
-    </ErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <ErrorBoundary>
+        <AuthProvider>
+          <BrowserRouter>
+            <AppShell />
+          </BrowserRouter>
+        </AuthProvider>
+      </ErrorBoundary>
+    </MotionConfig>
   );
 }

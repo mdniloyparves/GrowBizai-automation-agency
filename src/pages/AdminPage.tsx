@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Bot,
   CalendarPlus,
@@ -22,10 +22,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AI_TIER_DEFAULTS } from '../data/catalogDefaults';
+import { AdminAnalyticsPanel } from '../components/AdminAnalyticsPanel';
+import { AdminWebhooksPanel } from '../components/AdminWebhooksPanel';
+import { syncWebhookEndpointsToServer } from '../services/webhookService';
 import {
   downloadCrmExportCsv,
+  fetchCrmAnalytics,
   fetchCrmStatus,
   syncLeadToCrms,
+  type CrmAnalyticsResponse,
   type CrmStatusResponse,
   type CrmSyncResponse,
   type CrmTarget,
@@ -38,6 +43,7 @@ import {
   deleteAssistant,
   fetchAllAirtmPayments,
   fetchAllAssistantsForAdmin,
+  fetchAllCrmSyncLogs,
   fetchAllLeads,
   fetchAllSubscriptions,
   fetchAllUserAIQuotas,
@@ -45,6 +51,7 @@ import {
   fetchPlans,
   fetchProducts,
   fetchTotalAssistantMessagesCountForAdmin,
+  fetchWebhookEndpoints,
   isSuperAdminEmail,
   removeLead,
   removePlan,
@@ -65,6 +72,7 @@ import type {
   AirtmPaymentRequest,
   AirtmPaymentStatus,
   Assistant,
+  CrmSyncLogRecord,
   LeadStatus,
   PlanCategory,
   PricingPlan,
@@ -76,7 +84,15 @@ import type {
   UserProfile,
 } from '../types/domain';
 
-type AdminTab = 'products' | 'plans' | 'subscriptions' | 'airtm-payments' | 'leads' | 'ai-saas';
+export type AdminTab =
+  | 'analytics'
+  | 'products'
+  | 'plans'
+  | 'subscriptions'
+  | 'airtm-payments'
+  | 'leads'
+  | 'ai-saas'
+  | 'webhooks';
 
 const IMAGE_PRESETS = [
   {
@@ -145,23 +161,43 @@ const IMAGE_PRESETS = [
   },
 ];
 
-export function AdminPage() {
+export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
   const { profile } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTabParam = searchParams.get('tab');
   const initialTab: AdminTab =
+    forcedTab ??
+    (initialTabParam === 'analytics' ||
     initialTabParam === 'ai-saas' ||
     initialTabParam === 'plans' ||
     initialTabParam === 'subscriptions' ||
     initialTabParam === 'airtm-payments' ||
-    initialTabParam === 'leads'
+    initialTabParam === 'leads' ||
+    initialTabParam === 'webhooks'
       ? initialTabParam
-      : 'products';
+      : 'products');
   const [activeTab, setActiveTabState] = useState<AdminTab>(initialTab);
+
+  useEffect(() => {
+    if (forcedTab) {
+      setActiveTabState(forcedTab);
+    }
+  }, [forcedTab]);
+
   const setActiveTab = (tab: AdminTab) => {
     setActiveTabState(tab);
+    if (tab === 'webhooks') {
+      navigate('/admin/webhooks', { replace: true });
+      return;
+    }
+    if (forcedTab) {
+      navigate(tab === 'products' ? '/admin' : `/admin?tab=${tab}`, { replace: true });
+      return;
+    }
     setSearchParams(tab === 'products' ? {} : { tab }, { replace: true });
   };
+  const [activeWebhookCount, setActiveWebhookCount] = useState(0);
   const [products, setProducts] = useState<SaasProduct[]>([]);
   const [plans, setPlans] = useState<PricingPlan[]>([]);
   const [subscriptions, setSubscriptions] = useState<SubscriptionRecord[]>([]);
@@ -197,8 +233,10 @@ export function AdminPage() {
   const [leadFilter, setLeadFilter] = useState<'ALL' | LeadStatus>('ALL');
   const [leadSearch, setLeadSearch] = useState('');
 
-  // CRM Sync state
+  // CRM Sync & Analytics state
   const [crmStatus, setCrmStatus] = useState<CrmStatusResponse | null>(null);
+  const [crmAnalytics, setCrmAnalytics] = useState<CrmAnalyticsResponse | null>(null);
+  const [crmSyncLogs, setCrmSyncLogs] = useState<CrmSyncLogRecord[]>([]);
   const [adminCrmTargets, setAdminCrmTargets] = useState<CrmTarget[]>(['hubspot', 'salesforce']);
   const [syncingLeadId, setSyncingLeadId] = useState<string | null>(null);
   const [bulkSyncingCrm, setBulkSyncingCrm] = useState(false);
@@ -269,6 +307,9 @@ export function AdminPage() {
         quotaItems,
         msgCount,
         crmRes,
+        crmAnalyticsRes,
+        crmLogItems,
+        webhookItems,
       ] = await Promise.all([
         fetchProducts(),
         fetchPlans(),
@@ -280,6 +321,9 @@ export function AdminPage() {
         fetchAllUserAIQuotas(),
         fetchTotalAssistantMessagesCountForAdmin(),
         fetchCrmStatus(),
+        fetchCrmAnalytics(),
+        fetchAllCrmSyncLogs().catch(() => []),
+        fetchWebhookEndpoints().catch(() => []),
       ]);
       setProducts(prodRes.items);
       setUsingDefaultProducts(prodRes.usingDefaults);
@@ -294,6 +338,10 @@ export function AdminPage() {
       setQuotas(quotaItems);
       setTotalStoredMessages(msgCount);
       setCrmStatus(crmRes);
+      setCrmAnalytics(crmAnalyticsRes);
+      setCrmSyncLogs(crmLogItems);
+      setActiveWebhookCount(webhookItems.filter((ep) => ep.isActive).length);
+      void syncWebhookEndpointsToServer(webhookItems).catch(() => undefined);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to load admin records.');
     } finally {
@@ -1100,6 +1148,7 @@ export function AdminPage() {
       <div className="flex flex-wrap items-center gap-1 p-1 glass-card rounded-lg w-fit">
         {(
           [
+            { id: 'analytics', label: 'Revenue & CRM Analytics' },
             { id: 'products', label: 'SaaS Products' },
             { id: 'plans', label: 'Pricing & Plans' },
             { id: 'subscriptions', label: 'Subscriptions & Clients' },
@@ -1112,6 +1161,10 @@ export function AdminPage() {
             },
             { id: 'leads', label: 'Agency Leads' },
             { id: 'ai-saas', label: 'AI Assistant SaaS' },
+            {
+              id: 'webhooks',
+              label: activeWebhookCount > 0 ? `Webhooks (${activeWebhookCount})` : 'Webhooks',
+            },
           ] as const
         ).map((tab) => (
           <button
@@ -1130,6 +1183,25 @@ export function AdminPage() {
           </button>
         ))}
       </div>
+
+      {/* Tab 0: Revenue & CRM Sync Analytics */}
+      {activeTab === 'analytics' && (
+        <AdminAnalyticsPanel
+          subscriptions={subscriptions}
+          airtmPayments={airtmPayments}
+          leads={leads}
+          crmSyncLogs={crmSyncLogs}
+          crmAnalytics={crmAnalytics}
+          crmStatus={crmStatus}
+          onRefresh={() => void loadAll()}
+          refreshing={loading}
+        />
+      )}
+
+      {/* Tab: Outbound Webhooks Management */}
+      {activeTab === 'webhooks' && (
+        <AdminWebhooksPanel onCountChange={setActiveWebhookCount} />
+      )}
 
       {/* Tab 1: SaaS Products Manager */}
       {activeTab === 'products' && (
@@ -1401,7 +1473,9 @@ export function AdminPage() {
                             )}
                         </td>
                         <td className="py-3.5 px-4 text-right font-mono tabular-nums text-white">
-                          ${sub.amountUsd}/mo
+                          {sub.billingCycle === 'LIFETIME'
+                            ? `$${sub.amountUsd} once`
+                            : `$${sub.amountUsd}/mo`}
                         </td>
                         <td className="py-3.5 px-4 text-xs">
                           <span
@@ -1421,11 +1495,13 @@ export function AdminPage() {
                           </span>
                         </td>
                         <td className="py-3.5 px-4 font-mono tabular-nums text-xs text-slate-300">
-                          {sub.validUntil.toLocaleDateString('en-US', {
-                            year: 'numeric',
-                            month: 'short',
-                            day: 'numeric',
-                          })}
+                          {sub.billingCycle === 'LIFETIME'
+                            ? 'Lifetime'
+                            : sub.validUntil.toLocaleDateString('en-US', {
+                                year: 'numeric',
+                                month: 'short',
+                                day: 'numeric',
+                              })}
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center justify-end gap-2">

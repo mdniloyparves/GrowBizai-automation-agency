@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   BadgeCheck,
@@ -10,6 +11,7 @@ import {
   Quote,
   ShieldCheck,
 } from 'lucide-react';
+import { MOTION_EASE, MotionReveal, SPRING_SNAPPY } from './MotionGraphics';
 
 export type TestimonialCategory = 'All' | 'Healthcare & EdTech' | 'Agency & CRM' | 'Voice & Ops';
 
@@ -179,6 +181,7 @@ export function ClientTestimonialsCarousel({
 }: ClientTestimonialsCarouselProps) {
   const [selectedCategory, setSelectedCategory] = useState<TestimonialCategory>('All');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [direction, setDirection] = useState<1 | -1>(1);
   const [isPaused, setIsPaused] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
 
@@ -200,6 +203,7 @@ export function ClientTestimonialsCarousel({
     }
 
     const timer = window.setInterval(() => {
+      setDirection(1);
       setActiveIndex((prev) => (prev + 1) % filteredStories.length);
     }, 6500);
 
@@ -207,15 +211,18 @@ export function ClientTestimonialsCarousel({
   }, [isPaused, isHovered, filteredStories.length]);
 
   const handleSelectCategory = (category: TestimonialCategory) => {
+    setDirection(1);
     setSelectedCategory(category);
     setActiveIndex(0);
   };
 
   const handlePrev = () => {
+    setDirection(-1);
     setActiveIndex((prev) => (prev - 1 + filteredStories.length) % filteredStories.length);
   };
 
   const handleNext = () => {
+    setDirection(1);
     setActiveIndex((prev) => (prev + 1) % filteredStories.length);
   };
 
@@ -227,7 +234,7 @@ export function ClientTestimonialsCarousel({
     >
       <div className="max-w-7xl mx-auto px-6 py-20">
         {/* Header & Interactive Controls */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
+        <MotionReveal className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10">
           <div className="max-w-2xl">
             <div className="inline-flex items-center gap-2 text-xs font-medium text-[#10B981] mb-2">
               <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -258,19 +265,25 @@ export function ClientTestimonialsCarousel({
                     type="button"
                     onClick={() => handleSelectCategory(category)}
                     aria-pressed={isActive}
-                    className={`px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
-                      isActive
-                        ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/35'
-                        : 'text-[#94A3B8] hover:text-white border border-transparent'
+                    className={`relative px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                      isActive ? 'text-[#10B981]' : 'text-[#94A3B8] hover:text-white'
                     }`}
                   >
-                    {category}
+                    {isActive && (
+                      <motion.span
+                        layoutId="testimonial-category-tab"
+                        transition={SPRING_SNAPPY}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-md bg-[#10B981]/15 border border-[#10B981]/35"
+                      />
+                    )}
+                    <span className="relative z-10">{category}</span>
                   </button>
                 );
               })}
             </div>
           </div>
-        </div>
+        </MotionReveal>
 
         {/* Main Carousel Stage */}
         <div
@@ -286,17 +299,26 @@ export function ClientTestimonialsCarousel({
           aria-label="Client testimonials showcase"
           className="focus:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]/60 rounded-xl"
         >
-          <div className="glass-card-navy-gold rounded-xl p-6 sm:p-8 lg:p-10">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+          <div className="glass-card-navy-gold rounded-xl p-6 sm:p-8 lg:p-10 overflow-hidden">
+            <AnimatePresence mode="wait" custom={direction}>
+              <motion.div
+                key={activeStory.id}
+                custom={direction}
+                initial={{ opacity: 0, x: direction * 24 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: direction * -24 }}
+                transition={{ duration: 0.24, ease: MOTION_EASE }}
+                className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch"
+              >
               {/* Left 7 Columns: Narrative Quote & Verified Client Attribution */}
               <div className="lg:col-span-7 flex flex-col justify-between">
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#10B981]/10 border border-[#10B981]/30 text-[11px] font-medium text-[#10B981] whitespace-nowrap">
-                      <BadgeCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <div className="inline-flex flex-wrap items-center gap-1.5 text-xs font-medium text-[#10B981]">
+                      <BadgeCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span>{activeStory.verifiedLabel}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-emerald-200/90">{activeStory.verificationMethod}</span>
+                      <span aria-hidden="true" className="text-slate-600">·</span>
+                      <span className="text-emerald-200/80">{activeStory.verificationMethod}</span>
                     </div>
 
                     <span className="font-mono tabular-nums text-xs text-[#94A3B8]">
@@ -453,7 +475,8 @@ export function ClientTestimonialsCarousel({
                   </Link>
                 </div>
               </div>
-            </div>
+              </motion.div>
+            </AnimatePresence>
           </div>
 
           {/* Interactive Story Selector Strip */}

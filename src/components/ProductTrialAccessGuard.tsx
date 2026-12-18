@@ -87,7 +87,7 @@ export function ProductTrialAccessGuard({
               <ArrowLeft className="w-4 h-4" />
               Back to Client Portal
             </Link>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-950/60 border border-rose-500/40 text-xs font-semibold text-rose-300">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-300">
               <Lock className="w-3.5 h-3.5" />
               Workspace Access Locked
             </span>
@@ -162,7 +162,7 @@ export function ProductTrialAccessGuard({
       {profile && !activePaidSub && activeTrialSub && daysLeft !== null && (
         <div className="bg-[#091229] border-b border-[#10B981]/35 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-200 z-40">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-300 font-semibold">
+            <span className="inline-flex items-center gap-1.5 text-cyan-300 font-semibold">
               <Clock className="w-3.5 h-3.5 shrink-0" />
               {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left in your free trial
             </span>

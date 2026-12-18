@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, ChevronDown } from 'lucide-react';
+import { MOTION_EASE, MotionReveal } from './MotionGraphics';
 
 interface FaqItem {
   question: string;
@@ -86,7 +88,7 @@ export function FaqSection({ onContactClick }: FaqSectionProps) {
     <section id="faq" className="border-t border-slate-800/70">
       <div className="max-w-7xl mx-auto px-6 py-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
-          <div className="lg:col-span-4">
+          <MotionReveal className="lg:col-span-4">
             <p className="text-xs font-medium text-[#10B981] mb-2">Frequently Asked Questions</p>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight text-balance">
               Everything You Need to Know About{' '}
@@ -114,9 +116,9 @@ export function FaqSection({ onContactClick }: FaqSectionProps) {
                 {allExpanded ? 'Collapse All' : 'Expand All'}
               </button>
             </div>
-          </div>
+          </MotionReveal>
 
-          <div className="lg:col-span-8 border border-slate-800 rounded-xl divide-y divide-slate-800/80 bg-[#091229]/60 overflow-hidden">
+          <MotionReveal delay={0.08} className="lg:col-span-8 border border-slate-800 rounded-xl divide-y divide-slate-800/80 bg-[#091229]/60 overflow-hidden">
             {FAQ_ITEMS.map((item, index) => {
               const isOpen = openIndices.includes(index);
               const buttonId = `faq-trigger-${index}`;
@@ -146,29 +148,43 @@ export function FaqSection({ onContactClick }: FaqSectionProps) {
                           {item.question}
                         </span>
                       </span>
-                      <ChevronDown
-                        className={`w-4 h-4 shrink-0 mt-1 transition-transform duration-200 ${
-                          isOpen ? 'rotate-180 text-[#FBBF24]' : 'text-[#94A3B8]'
-                        }`}
+                      <motion.span
+                        animate={{ rotate: isOpen ? 180 : 0 }}
+                        transition={{ duration: 0.22, ease: MOTION_EASE }}
+                        className="shrink-0 mt-1"
                         aria-hidden="true"
-                      />
+                      >
+                        <ChevronDown
+                          className={`w-4 h-4 transition-colors ${
+                            isOpen ? 'text-[#FBBF24]' : 'text-[#94A3B8]'
+                          }`}
+                        />
+                      </motion.span>
                     </button>
                   </h3>
 
-                  {isOpen && (
-                    <div
-                      id={panelId}
-                      role="region"
-                      aria-labelledby={buttonId}
-                      className="px-6 pb-5 pl-[3.35rem]"
-                    >
-                      <p className="text-sm text-[#94A3B8] leading-relaxed">{item.answer}</p>
-                    </div>
-                  )}
+                  <AnimatePresence initial={false}>
+                    {isOpen && (
+                      <motion.div
+                        id={panelId}
+                        role="region"
+                        aria-labelledby={buttonId}
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.24, ease: MOTION_EASE }}
+                        className="overflow-hidden"
+                      >
+                        <div className="px-6 pb-5 pl-[3.35rem]">
+                          <p className="text-sm text-[#94A3B8] leading-relaxed">{item.answer}</p>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               );
             })}
-          </div>
+          </MotionReveal>
         </div>
       </div>
     </section>
