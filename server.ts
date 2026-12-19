@@ -13,6 +13,15 @@ import {
   DISPOSABLE_EMAIL_ERROR_MESSAGE,
   isDisposableEmail,
 } from './src/utils/emailValidation.ts';
+import {
+  WORKFLOW_CATEGORIES,
+  type WorkflowCategory,
+  type WorkflowCategoryStats,
+  type WorkflowExecutionRecord,
+  type WorkflowTelemetrySnapshot,
+  type WorkflowTelemetryWsMessage,
+  type WorkflowTimeBucket,
+} from './src/types/telemetry.ts';
 
 const liveAi = process.env.GEMINI_API_KEY
   ? new GoogleGenAI({
@@ -110,6 +119,265 @@ async function startServer(): Promise<void> {
   const app = express();
   const port = Number(process.env.PORT || 3000);
   const isProd = process.env.NODE_ENV === 'production';
+
+  // Real-time automated workflow performance telemetry (server-authoritative, bounded, zero PII)
+  const TELEMETRY_BUFFER_LIMIT = 240;
+  const TELEMETRY_RECENT_LIMIT = 40;
+  const TELEMETRY_BUCKET_COUNT = 12;
+  const TELEMETRY_BUCKET_MS = 60_000;
+  const TELEMETRY_MAX_WS_CLIENTS = 50;
+  const serverStartedAt = Date.now();
+  const telemetryBuffer: WorkflowExecutionRecord[] = [];
+  const telemetryClients = new Set<WebSocket>();
+  const pingRateLimitMap = new Map<string, number[]>();
+
+  function computePercentile(sorted: number[], percentile: number): number {
+    if (sorted.length === 0) return 0;
+    const idx = Math.min(
+      sorted.length - 1,
+      Math.max(0, Math.ceil((percentile / 100) * sorted.length) - 1),
+    );
+    return Math.round(sorted[idx] * 10) / 10;
+  }
+
+  function classifyWorkflowPath(rawPath: string): { workflow: WorkflowCategory; routeLabel: string } {
+    const clean = rawPath.split('?')[0].replace(/\/+$/, '') || '/';
+    if (clean.startsWith('/api/crm') || clean.startsWith('/api/leads')) {
+      return { workflow: 'CRM Sync', routeLabel: clean };
+    }
+    if (clean.startsWith('/api/admin/webhooks') || clean.startsWith('/api/webhooks')) {
+      return { workflow: 'Webhooks', routeLabel: clean };
+    }
+    if (clean.startsWith('/api/roi')) {
+      return { workflow: 'ROI Engine', routeLabel: clean };
+    }
+    if (
+      clean.startsWith('/api/ai') ||
+      clean.startsWith('/api/chat') ||
+      clean.startsWith('/api/billflow') ||
+      clean.startsWith('/api/live-translate') ||
+      clean.startsWith('/api/sales-agent') ||
+      clean.startsWith('/api/clipforge') ||
+      clean.startsWith('/api/voxflow') ||
+      clean.startsWith('/api/keyword-pro')
+    ) {
+      return { workflow: 'AI Assistant', routeLabel: clean };
+    }
+    if (clean.startsWith('/api/telemetry/ping')) {
+      return { workflow: 'Catalog API', routeLabel: '/api/telemetry/ping' };
+    }
+    if (
+      clean.startsWith('/api/products') ||
+      clean.startsWith('/api/catalog') ||
+      clean.startsWith('/api/health') ||
+      clean.startsWith('/api/payments')
+    ) {
+      return { workflow: 'Catalog API', routeLabel: clean };
+    }
+    const segments = clean.split('/').filter(Boolean).slice(0, 3);
+    return { workflow: 'Other API', routeLabel: `/${segments.join('/')}` };
+  }
+
+  function buildTelemetrySnapshot(): WorkflowTelemetrySnapshot {
+    const nowMs = Date.now();
+    const totalExecutions = telemetryBuffer.length;
+    const successCount = telemetryBuffer.filter((e) => e.ok).length;
+    const errorCount = totalExecutions - successCount;
+    const successRatePct =
+      totalExecutions > 0 ? Math.round((successCount / totalExecutions) * 1000) / 10 : 100;
+
+    const allDurations = telemetryBuffer.map((e) => e.durationMs).sort((a, b) => a - b);
+    const avgLatencyMs =
+      allDurations.length > 0
+        ? Math.round((allDurations.reduce((sum, d) => sum + d, 0) / allDurations.length) * 10) / 10
+        : 0;
+    const p95LatencyMs = computePercentile(allDurations, 95);
+    const maxLatencyMs = allDurations.length > 0 ? allDurations[allDurations.length - 1] : 0;
+
+    const currentBucketStart = Math.floor(nowMs / TELEMETRY_BUCKET_MS) * TELEMETRY_BUCKET_MS;
+    const bucketMap = new Map<number, number[]>();
+    const bucketErrorMap = new Map<number, number>();
+    for (let i = TELEMETRY_BUCKET_COUNT - 1; i >= 0; i -= 1) {
+      const start = currentBucketStart - i * TELEMETRY_BUCKET_MS;
+      bucketMap.set(start, []);
+      bucketErrorMap.set(start, 0);
+    }
+
+    for (const ev of telemetryBuffer) {
+      const ts = Date.parse(ev.timestamp);
+      if (Number.isNaN(ts)) continue;
+      const key = Math.floor(ts / TELEMETRY_BUCKET_MS) * TELEMETRY_BUCKET_MS;
+      const list = bucketMap.get(key);
+      if (list) {
+        list.push(ev.durationMs);
+        if (!ev.ok) {
+          bucketErrorMap.set(key, (bucketErrorMap.get(key) ?? 0) + 1);
+        }
+      }
+    }
+
+    const timeSeries: WorkflowTimeBucket[] = Array.from(bucketMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([bucketTs, durations]) => {
+        const sorted = [...durations].sort((a, b) => a - b);
+        const avg =
+          sorted.length > 0
+            ? Math.round((sorted.reduce((s, d) => s + d, 0) / sorted.length) * 10) / 10
+            : 0;
+        const d = new Date(bucketTs);
+        const label = d.toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        });
+        return {
+          bucketTs,
+          label,
+          executions: sorted.length,
+          errors: bucketErrorMap.get(bucketTs) ?? 0,
+          avgLatencyMs: avg,
+          p95LatencyMs: computePercentile(sorted, 95),
+        };
+      });
+
+    const byWorkflow: WorkflowCategoryStats[] = WORKFLOW_CATEGORIES.map((workflow) => {
+      const items = telemetryBuffer.filter((e) => e.workflow === workflow);
+      const durations = items.map((e) => e.durationMs).sort((a, b) => a - b);
+      const avg =
+        durations.length > 0
+          ? Math.round((durations.reduce((s, d) => s + d, 0) / durations.length) * 10) / 10
+          : 0;
+      return {
+        workflow,
+        executions: items.length,
+        errors: items.filter((e) => !e.ok).length,
+        avgLatencyMs: avg,
+        p95LatencyMs: computePercentile(durations, 95),
+        maxLatencyMs: durations.length > 0 ? durations[durations.length - 1] : 0,
+      };
+    });
+
+    return {
+      summary: {
+        totalExecutions,
+        successCount,
+        errorCount,
+        successRatePct,
+        avgLatencyMs,
+        p95LatencyMs,
+        maxLatencyMs,
+        activeConnections: telemetryClients.size,
+        uptimeSeconds: Math.max(0, Math.floor((nowMs - serverStartedAt) / 1000)),
+        lastUpdatedAt: new Date(nowMs).toISOString(),
+      },
+      timeSeries,
+      byWorkflow,
+      recentExecutions: telemetryBuffer.slice(0, TELEMETRY_RECENT_LIMIT),
+    };
+  }
+
+  function broadcastTelemetryMessage(msg: WorkflowTelemetryWsMessage): void {
+    if (telemetryClients.size === 0) return;
+    const serialized = JSON.stringify(msg);
+    for (const client of telemetryClients) {
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.send(serialized);
+        } catch {
+          telemetryClients.delete(client);
+        }
+      } else if (client.readyState === WebSocket.CLOSED || client.readyState === WebSocket.CLOSING) {
+        telemetryClients.delete(client);
+      }
+    }
+  }
+
+  function recordWorkflowExecution(entry: {
+    workflow: WorkflowCategory;
+    routeLabel: string;
+    method: string;
+    statusCode: number;
+    ok: boolean;
+    durationMs: number;
+  }): WorkflowExecutionRecord {
+    const safeDuration = Math.max(0.1, Math.round(entry.durationMs * 10) / 10);
+    const execution: WorkflowExecutionRecord = {
+      id: crypto.randomUUID(),
+      workflow: entry.workflow,
+      routeLabel: entry.routeLabel.slice(0, 80),
+      method: entry.method.slice(0, 12).toUpperCase(),
+      statusCode: entry.statusCode,
+      ok: entry.ok,
+      durationMs: safeDuration,
+      timestamp: new Date().toISOString(),
+    };
+    telemetryBuffer.unshift(execution);
+    if (telemetryBuffer.length > TELEMETRY_BUFFER_LIMIT) {
+      telemetryBuffer.length = TELEMETRY_BUFFER_LIMIT;
+    }
+    if (telemetryClients.size > 0) {
+      broadcastTelemetryMessage({
+        type: 'execution',
+        execution,
+        payload: buildTelemetrySnapshot(),
+      });
+    }
+    return execution;
+  }
+
+  app.use((req, res, next) => {
+    const rawPath = req.path || '';
+    if (!rawPath.startsWith('/api/') || rawPath === '/api/telemetry/workflows') {
+      next();
+      return;
+    }
+    const startNs = process.hrtime.bigint();
+    const { workflow, routeLabel } = classifyWorkflowPath(rawPath);
+    res.on('finish', () => {
+      const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+      recordWorkflowExecution({
+        workflow,
+        routeLabel,
+        method: req.method,
+        statusCode: res.statusCode,
+        ok: res.statusCode >= 200 && res.statusCode < 400,
+        durationMs: elapsedMs,
+      });
+    });
+    next();
+  });
+
+  app.get('/api/telemetry/workflows', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildTelemetrySnapshot());
+  });
+
+  app.post('/api/telemetry/ping', (req: Request, res: Response) => {
+    const nowMs = Date.now();
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const history = (pingRateLimitMap.get(clientIp) ?? []).filter((ts) => nowMs - ts < 60_000);
+    if (history.length >= 20) {
+      res.status(429).json({ error: 'Rate limit exceeded. Please wait before sending another ping.' });
+      return;
+    }
+    if (pingRateLimitMap.size > 500) {
+      for (const [ip, timestamps] of pingRateLimitMap.entries()) {
+        if (timestamps.every((ts) => nowMs - ts >= 60_000)) {
+          pingRateLimitMap.delete(ip);
+        }
+      }
+    }
+    history.push(nowMs);
+    pingRateLimitMap.set(clientIp, history);
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      serverTime: new Date(nowMs).toISOString(),
+      activeConnections: telemetryClients.size,
+      recordedExecutions: telemetryBuffer.length,
+    });
+  });
 
   const allowedReceiptMimeTypes = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 
@@ -2741,6 +3009,10 @@ async function startServer(): Promise<void> {
     | 'saas.purchase.submitted'
     | 'saas.purchase.verified'
     | 'saas.trial.started'
+    | 'subscription.activated'
+    | 'subscription.cancelled'
+    | 'subscription.expired'
+    | 'subscription.status_changed'
     | 'lead.created'
     | 'lead.crm_synced';
 
@@ -2748,6 +3020,10 @@ async function startServer(): Promise<void> {
     'saas.purchase.submitted',
     'saas.purchase.verified',
     'saas.trial.started',
+    'subscription.activated',
+    'subscription.cancelled',
+    'subscription.expired',
+    'subscription.status_changed',
     'lead.created',
     'lead.crm_synced',
   ];
@@ -3051,6 +3327,14 @@ async function startServer(): Promise<void> {
       if (webhookDeliveryLog.length > WEBHOOK_DELIVERY_LOG_LIMIT) {
         webhookDeliveryLog.length = WEBHOOK_DELIVERY_LOG_LIMIT;
       }
+      recordWorkflowExecution({
+        workflow: 'Webhooks',
+        routeLabel: `Webhook · ${eventType}`,
+        method: 'OUTBOUND',
+        statusCode: 0,
+        ok: false,
+        durationMs,
+      });
       return {
         delivery,
         liveTrace: {
@@ -3141,6 +3425,14 @@ async function startServer(): Promise<void> {
       if (webhookDeliveryLog.length > WEBHOOK_DELIVERY_LOG_LIMIT) {
         webhookDeliveryLog.length = WEBHOOK_DELIVERY_LOG_LIMIT;
       }
+      recordWorkflowExecution({
+        workflow: 'Webhooks',
+        routeLabel: `Webhook · ${eventType}`,
+        method: 'OUTBOUND',
+        statusCode: response.status,
+        ok: delivered,
+        durationMs,
+      });
       return {
         delivery,
         liveTrace: {
@@ -3186,6 +3478,14 @@ async function startServer(): Promise<void> {
       if (webhookDeliveryLog.length > WEBHOOK_DELIVERY_LOG_LIMIT) {
         webhookDeliveryLog.length = WEBHOOK_DELIVERY_LOG_LIMIT;
       }
+      recordWorkflowExecution({
+        workflow: 'Webhooks',
+        routeLabel: `Webhook · ${eventType}`,
+        method: 'OUTBOUND',
+        statusCode: 0,
+        ok: false,
+        durationMs,
+      });
       return {
         delivery,
         liveTrace: {
@@ -3402,7 +3702,40 @@ async function startServer(): Promise<void> {
       }
 
       const defaultSampleData: Record<string, unknown> =
-        eventType === 'lead.crm_synced'
+        eventType === 'subscription.activated' ||
+        eventType === 'subscription.cancelled' ||
+        eventType === 'subscription.expired' ||
+        eventType === 'subscription.status_changed'
+          ? {
+              subscriptionId: `sub-test-${Date.now()}`,
+              previousStatus:
+                eventType === 'subscription.activated'
+                  ? 'PENDING'
+                  : eventType === 'subscription.status_changed'
+                    ? 'PENDING'
+                    : 'ACTIVE',
+              newStatus:
+                eventType === 'subscription.activated'
+                  ? 'ACTIVE'
+                  : eventType === 'subscription.cancelled'
+                    ? 'CANCELLED'
+                    : eventType === 'subscription.expired'
+                      ? 'EXPIRED'
+                      : 'ACTIVE',
+              productId: 'flowsync-crm',
+              productName: 'FlowSync CRM',
+              planId: 'flowsync-pro-monthly',
+              planName: 'Growth Monthly Plan',
+              billingCycle: 'MONTHLY',
+              amountUsd: 99,
+              userEmail: 'ops.lead@acme-robotics.io',
+              userName: 'Alex Rivera',
+              companyName: 'Acme Robotics',
+              websiteUrl: 'https://acme-robotics.io',
+              validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+              crmTarget: 'hubspot',
+            }
+          : eventType === 'lead.crm_synced'
           ? {
               syncId: `crm-test-${Date.now()}`,
               source: 'admin_sync',
@@ -3502,7 +3835,13 @@ async function startServer(): Promise<void> {
       }
       const eventType = body.eventType as ServerWebhookEventType;
 
-      if (eventType === 'saas.purchase.verified') {
+      if (
+        eventType === 'saas.purchase.verified' ||
+        eventType === 'subscription.activated' ||
+        eventType === 'subscription.cancelled' ||
+        eventType === 'subscription.expired' ||
+        eventType === 'subscription.status_changed'
+      ) {
         const adminCheck = await verifySuperAdminRequest(req);
         if (!adminCheck.ok) {
           res.status(adminCheck.status).json({ error: adminCheck.error });
@@ -3522,12 +3861,54 @@ async function startServer(): Promise<void> {
 
   const httpServer = http.createServer(app);
   const liveTranslateWss = new WebSocketServer({ noServer: true });
+  const telemetryWss = new WebSocketServer({ noServer: true });
+
+  const telemetryHeartbeatTimer = setInterval(() => {
+    broadcastTelemetryMessage({
+      type: 'heartbeat',
+      activeConnections: telemetryClients.size,
+      serverTime: new Date().toISOString(),
+    });
+  }, 25_000);
+  telemetryHeartbeatTimer.unref?.();
+
+  telemetryWss.on('connection', (clientWs) => {
+    if (telemetryClients.size >= TELEMETRY_MAX_WS_CLIENTS) {
+      clientWs.close(1013, 'Telemetry stream busy');
+      return;
+    }
+    telemetryClients.add(clientWs);
+
+    try {
+      const initial: WorkflowTelemetryWsMessage = {
+        type: 'snapshot',
+        payload: buildTelemetrySnapshot(),
+      };
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify(initial));
+      }
+    } catch {
+      telemetryClients.delete(clientWs);
+    }
+
+    const removeClient = () => {
+      telemetryClients.delete(clientWs);
+    };
+    clientWs.on('close', removeClient);
+    clientWs.on('error', removeClient);
+  });
 
   httpServer.on('upgrade', (request, socket, head) => {
     let pathname = '';
     try {
       pathname = new URL(request.url ?? '', 'http://localhost').pathname;
     } catch {
+      return;
+    }
+    if (pathname === '/ws/telemetry') {
+      telemetryWss.handleUpgrade(request, socket, head, (ws) => {
+        telemetryWss.emit('connection', ws, request);
+      });
       return;
     }
     if (pathname !== '/api/live-translate/ws') {

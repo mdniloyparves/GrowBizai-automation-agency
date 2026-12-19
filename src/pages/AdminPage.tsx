@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   CreditCard,
   Database,
+  ExternalLink,
+  FileDown,
   FileSpreadsheet,
   Link2,
   MessageSquare,
@@ -24,7 +26,14 @@ import {
 import { AI_TIER_DEFAULTS } from '../data/catalogDefaults';
 import { AdminAnalyticsPanel } from '../components/AdminAnalyticsPanel';
 import { AdminWebhooksPanel } from '../components/AdminWebhooksPanel';
-import { syncWebhookEndpointsToServer } from '../services/webhookService';
+import {
+  exportSubscriptionsCsv,
+  exportSubscriptionsPdf,
+} from '../utils/adminReportExports';
+import {
+  syncWebhookEndpointsToServer,
+  triggerOutboundWebhookEvent,
+} from '../services/webhookService';
 import {
   downloadCrmExportCsv,
   fetchCrmAnalytics,
@@ -548,6 +557,24 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
       }
 
       await loadAll();
+      const baseWebhookPayload = {
+        subscriptionId: sub.id,
+        previousStatus: sub.status,
+        newStatus: 'ACTIVE',
+        productId: sub.productId,
+        productName: sub.productName,
+        planId: sub.planId,
+        planName: sub.planName,
+        billingCycle: sub.billingCycle,
+        amountUsd: sub.amountUsd,
+        userEmail: sub.userEmail,
+        userName: sub.userName,
+        ...(sub.companyName ? { companyName: sub.companyName } : {}),
+        ...(sub.websiteUrl ? { websiteUrl: sub.websiteUrl } : {}),
+        validUntil: sub.validUntil.toISOString(),
+      };
+      void triggerOutboundWebhookEvent('subscription.activated', baseWebhookPayload);
+      void triggerOutboundWebhookEvent('subscription.status_changed', baseWebhookPayload);
       setActionNotice(
         `Activated ${sub.productName} subscription for ${sub.userEmail}${quotaSyncNote}.`,
       );
@@ -561,11 +588,29 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
     try {
       const baseMs = Math.max(Date.now(), sub.validUntil.getTime());
       const nextDate = new Date(baseMs + addDays * 24 * 60 * 60 * 1000);
+      const nextStatus = sub.status === 'PENDING' ? 'ACTIVE' : sub.status;
       await adminUpdateSubscription(sub.id, {
-        status: sub.status === 'PENDING' ? 'ACTIVE' : sub.status,
+        status: nextStatus,
         validUntil: nextDate,
       });
       await loadAll();
+      void triggerOutboundWebhookEvent('subscription.status_changed', {
+        subscriptionId: sub.id,
+        previousStatus: sub.status,
+        newStatus: nextStatus,
+        productId: sub.productId,
+        productName: sub.productName,
+        planId: sub.planId,
+        planName: sub.planName,
+        billingCycle: sub.billingCycle,
+        amountUsd: sub.amountUsd,
+        userEmail: sub.userEmail,
+        userName: sub.userName,
+        ...(sub.companyName ? { companyName: sub.companyName } : {}),
+        ...(sub.websiteUrl ? { websiteUrl: sub.websiteUrl } : {}),
+        validUntil: nextDate.toISOString(),
+        extendedDays: addDays,
+      });
       setActionNotice(
         `Extended ${sub.productName} for ${sub.userEmail} by ${addDays} days to ${nextDate.toLocaleDateString()}.`,
       );
@@ -579,6 +624,24 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
     try {
       await adminUpdateSubscription(sub.id, { status: 'CANCELLED' });
       await loadAll();
+      const cancelPayload = {
+        subscriptionId: sub.id,
+        previousStatus: sub.status,
+        newStatus: 'CANCELLED',
+        productId: sub.productId,
+        productName: sub.productName,
+        planId: sub.planId,
+        planName: sub.planName,
+        billingCycle: sub.billingCycle,
+        amountUsd: sub.amountUsd,
+        userEmail: sub.userEmail,
+        userName: sub.userName,
+        ...(sub.companyName ? { companyName: sub.companyName } : {}),
+        ...(sub.websiteUrl ? { websiteUrl: sub.websiteUrl } : {}),
+        validUntil: sub.validUntil.toISOString(),
+      };
+      void triggerOutboundWebhookEvent('subscription.cancelled', cancelPayload);
+      void triggerOutboundWebhookEvent('subscription.status_changed', cancelPayload);
       setActionNotice(`Cancelled subscription for ${sub.userEmail}.`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to cancel subscription.');
@@ -771,6 +834,44 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
             ? 'Nagad'
             : 'AirTM';
       const senderInfo = payment.senderAccount || payment.clientAirtmEmail || payment.userEmail;
+      void triggerOutboundWebhookEvent('saas.purchase.verified', {
+        paymentId: payment.id,
+        subscriptionId: payment.subscriptionId,
+        productId: payment.productId,
+        productName: payment.productName,
+        planId: payment.planId,
+        planName: payment.planName,
+        billingCycle: payment.billingCycle,
+        amountUsd: payment.amountUsd,
+        paymentMethod: payment.paymentMethod ?? 'AIRTM',
+        transactionId: payment.transactionId,
+        userEmail: payment.userEmail,
+        userName: payment.userName,
+        ...(payment.companyName ? { companyName: payment.companyName } : {}),
+        ...(payment.websiteUrl ? { websiteUrl: payment.websiteUrl } : {}),
+        status: 'VERIFIED',
+      });
+      if (payment.subscriptionId) {
+        const subPayload = {
+          subscriptionId: payment.subscriptionId,
+          previousStatus: 'PENDING',
+          newStatus: 'ACTIVE',
+          productId: payment.productId,
+          productName: payment.productName,
+          planId: payment.planId,
+          planName: payment.planName,
+          billingCycle: payment.billingCycle,
+          amountUsd: payment.amountUsd,
+          userEmail: payment.userEmail,
+          userName: payment.userName,
+          ...(payment.companyName ? { companyName: payment.companyName } : {}),
+          ...(payment.websiteUrl ? { websiteUrl: payment.websiteUrl } : {}),
+          paymentMethod: payment.paymentMethod ?? 'AIRTM',
+          transactionId: payment.transactionId,
+        };
+        void triggerOutboundWebhookEvent('subscription.activated', subPayload);
+        void triggerOutboundWebhookEvent('subscription.status_changed', subPayload);
+      }
       setActionNotice(
         `Verified ${gwLabel} transaction ${payment.transactionId} (${senderInfo})${
           payment.subscriptionId ? ' and activated subscription' : ''
@@ -809,6 +910,7 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
         s.userEmail.toLowerCase().includes(q) ||
         s.productName.toLowerCase().includes(q) ||
         (s.companyName ?? '').toLowerCase().includes(q) ||
+        (s.websiteUrl ?? '').toLowerCase().includes(q) ||
         (s.airtmTransactionId ?? '').toLowerCase().includes(q) ||
         (s.senderAccount ?? '').toLowerCase().includes(q) ||
         (s.clientAirtmEmail ?? '').toLowerCase().includes(q)
@@ -825,6 +927,8 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
         (p.senderAccount ?? '').toLowerCase().includes(q) ||
         (p.clientAirtmEmail ?? '').toLowerCase().includes(q) ||
         (p.paymentMethod ?? '').toLowerCase().includes(q) ||
+        (p.companyName ?? '').toLowerCase().includes(q) ||
+        (p.websiteUrl ?? '').toLowerCase().includes(q) ||
         p.transactionId.toLowerCase().includes(q) ||
         p.productName.toLowerCase().includes(q) ||
         p.planName.toLowerCase().includes(q) ||
@@ -1195,6 +1299,7 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
           crmStatus={crmStatus}
           onRefresh={() => void loadAll()}
           refreshing={loading}
+          onNavigateTab={(tab) => setActiveTab(tab)}
         />
       )}
 
@@ -1400,23 +1505,53 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-1 p-1 glass-card rounded-lg">
-              {(
-                ['ALL', 'PENDING', 'TRIAL', 'TRIAL_ACTIVE', 'ACTIVE', 'EXPIRED', 'CANCELLED'] as const
-              ).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setSubFilter(status)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                    subFilter === status
-                      ? 'bg-white/10 text-white border border-cyan-400/30'
-                      : 'text-[#94A3B8] hover:text-white'
-                  }`}
-                >
-                  {status === 'ALL' ? 'All' : status}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1 p-1 glass-card rounded-lg">
+                {(
+                  ['ALL', 'PENDING', 'TRIAL', 'TRIAL_ACTIVE', 'ACTIVE', 'EXPIRED', 'CANCELLED'] as const
+                ).map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => setSubFilter(status)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                      subFilter === status
+                        ? 'bg-white/10 text-white border border-cyan-400/30'
+                        : 'text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    {status === 'ALL' ? 'All' : status}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const filename = exportSubscriptionsCsv(filteredSubs, subFilter);
+                  setActionNotice(
+                    `Exported ${filteredSubs.length} subscription(s) to ${filename}.`,
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium btn-secondary-glass rounded-lg whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#10B981]" />
+                Export CSV
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const filename = exportSubscriptionsPdf(filteredSubs, subFilter);
+                  setActionNotice(
+                    `Exported ${filteredSubs.length} subscription(s) to ${filename}.`,
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold btn-gold-glow rounded-lg whitespace-nowrap"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                Export PDF
+              </button>
             </div>
           </div>
 
@@ -1449,6 +1584,17 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
                             {sub.userEmail}
                             {sub.companyName ? ` · ${sub.companyName}` : ''}
                           </p>
+                          {sub.websiteUrl && /^https?:\/\//i.test(sub.websiteUrl) && (
+                            <a
+                              href={sub.websiteUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-mono text-[#10B981] hover:text-[#FBBF24] hover:underline break-all"
+                            >
+                              <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span>{sub.websiteUrl}</span>
+                            </a>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-xs text-slate-300">
                           <p className="font-medium text-white">{sub.productName}</p>
@@ -1644,6 +1790,17 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
                               {payment.userEmail}
                               {payment.companyName ? ` · ${payment.companyName}` : ''}
                             </p>
+                            {payment.websiteUrl && /^https?:\/\//i.test(payment.websiteUrl) && (
+                              <a
+                                href={payment.websiteUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-1 inline-flex items-center gap-1 text-[11px] font-mono text-[#10B981] hover:text-[#FBBF24] hover:underline break-all"
+                              >
+                                <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                <span>{payment.websiteUrl}</span>
+                              </a>
+                            )}
                           </td>
                           <td className="py-3.5 px-4 text-xs">
                             <p className="font-mono text-[#FCD34D] font-semibold">

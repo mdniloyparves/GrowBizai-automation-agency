@@ -31,11 +31,13 @@ import {
   toggleWebhookEndpoint,
 } from '../services/firestoreService';
 import {
+  CRM_WEBHOOK_PRESETS,
   WEBHOOK_EVENT_CATALOG,
   buildSampleWebhookData,
   fetchServerWebhookSnapshot,
   sendWebhookTestPing,
   syncWebhookEndpointsToServer,
+  type CrmWebhookPreset,
   type WebhookTestLiveTrace,
 } from '../services/webhookService';
 import type {
@@ -47,6 +49,13 @@ import type {
 interface AdminWebhooksPanelProps {
   onCountChange?: (activeCount: number) => void;
 }
+
+const SUBSCRIPTION_EVENTS: WebhookEventType[] = [
+  'subscription.activated',
+  'subscription.cancelled',
+  'subscription.expired',
+  'subscription.status_changed',
+];
 
 const PURCHASE_EVENTS: WebhookEventType[] = [
   'saas.purchase.submitted',
@@ -76,7 +85,14 @@ export function AdminWebhooksPanel({ onCountChange }: AdminWebhooksPanelProps) {
   const [editingEndpoint, setEditingEndpoint] = useState<WebhookEndpointRecord | null>(null);
   const [formName, setFormName] = useState('');
   const [formUrl, setFormUrl] = useState('');
+  const [formUrlPlaceholder, setFormUrlPlaceholder] = useState(
+    'https://hooks.yourcrm.com/growbizai/subscriptions',
+  );
+  const [selectedCrmPresetId, setSelectedCrmPresetId] = useState<CrmWebhookPreset['id'] | null>(
+    null,
+  );
   const [formEvents, setFormEvents] = useState<WebhookEventType[]>([
+    ...SUBSCRIPTION_EVENTS,
     ...PURCHASE_EVENTS,
     ...LEAD_EVENTS,
   ]);
@@ -92,7 +108,7 @@ export function AdminWebhooksPanel({ onCountChange }: AdminWebhooksPanelProps) {
 
   // Delivery audit filters & expandable payloads
   const [deliveryCategoryFilter, setDeliveryCategoryFilter] = useState<
-    'ALL' | 'PURCHASES' | 'LEADS'
+    'ALL' | 'SUBSCRIPTIONS' | 'PURCHASES' | 'LEADS'
   >('ALL');
   const [expandedDeliveryId, setExpandedDeliveryId] = useState<string | null>(null);
   const [showVerifierSnippet, setShowVerifierSnippet] = useState(false);
@@ -102,9 +118,9 @@ export function AdminWebhooksPanel({ onCountChange }: AdminWebhooksPanelProps) {
   const [consoleCustomName, setConsoleCustomName] = useState('Ad-Hoc Test Receiver');
   const [consoleCustomUrl, setConsoleCustomUrl] = useState('https://');
   const [consoleEventType, setConsoleEventType] =
-    useState<WebhookEventType>('saas.purchase.submitted');
+    useState<WebhookEventType>('subscription.activated');
   const [consolePayloadText, setConsolePayloadText] = useState<string>(() =>
-    JSON.stringify(buildSampleWebhookData('saas.purchase.submitted', 'lifetime'), null, 2),
+    JSON.stringify(buildSampleWebhookData('subscription.activated', 'default'), null, 2),
   );
   const [consoleSending, setConsoleSending] = useState(false);
   const [consoleTrace, setConsoleTrace] = useState<WebhookTestLiveTrace | null>(null);
@@ -197,9 +213,13 @@ export function AdminWebhooksPanel({ onCountChange }: AdminWebhooksPanelProps) {
 
   const filteredDeliveries = useMemo(() => {
     if (deliveryCategoryFilter === 'ALL') return deliveries;
-    const targetSet = new Set<WebhookEventType>(
-      deliveryCategoryFilter === 'PURCHASES' ? PURCHASE_EVENTS : LEAD_EVENTS,
-    );
+    const list =
+      deliveryCategoryFilter === 'SUBSCRIPTIONS'
+        ? SUBSCRIPTION_EVENTS
+        : deliveryCategoryFilter === 'PURCHASES'
+          ? PURCHASE_EVENTS
+          : LEAD_EVENTS;
+    const targetSet = new Set<WebhookEventType>(list);
     return deliveries.filter((d) => targetSet.has(d.eventType));
   }, [deliveries, deliveryCategoryFilter]);
 
@@ -207,7 +227,9 @@ export function AdminWebhooksPanel({ onCountChange }: AdminWebhooksPanelProps) {
     setEditingEndpoint(null);
     setFormName('');
     setFormUrl('https://');
-    setFormEvents(['saas.purchase.submitted', 'saas.purchase.verified', 'lead.crm_synced']);
+    setFormUrlPlaceholder('https://hooks.yourcrm.com/growbizai/subscriptions');
+    setSelectedCrmPresetId(null);
+    setFormEvents([...SUBSCRIPTION_EVENTS, 'lead.crm_synced']);
     setFormActive(true);
     setError(null);
     setModalOpen(true);
@@ -217,10 +239,22 @@ export function AdminWebhooksPanel({ onCountChange }: AdminWebhooksPanelProps) {
     setEditingEndpoint(ep);
     setFormName(ep.name);
     setFormUrl(ep.url);
+    setFormUrlPlaceholder('https://hooks.yourcrm.com/growbizai/subscriptions');
+    setSelectedCrmPresetId(null);
     setFormEvents(ep.events);
     setFormActive(ep.isActive);
     setError(null);
     setModalOpen(true);
+  };
+
+  const applyCrmPreset = (preset: CrmWebhookPreset) => {
+    setSelectedCrmPresetId(preset.id);
+    setFormUrlPlaceholder(preset.urlPlaceholder);
+    const presetNames = new Set(CRM_WEBHOOK_PRESETS.map((p) => p.defaultName));
+    if (!editingEndpoint && (!formName.trim() || presetNames.has(formName.trim()))) {
+      setFormName(preset.defaultName);
+    }
+    setFormEvents([...preset.events]);
   };
 
   const toggleFormEvent = (eventId: WebhookEventType) => {
@@ -232,7 +266,7 @@ export function AdminWebhooksPanel({ onCountChange }: AdminWebhooksPanelProps) {
   const handleSaveEndpoint = async (e: FormEvent) => {
     e.preventDefault();
     if (formEvents.length === 0) {
-      setError('Select at least one SaaS purchase or lead event subscription.');
+      setError('Select at least one subscription status, purchase, or lead event.');
       return;
     }
     setSavingEndpoint(true);
@@ -1228,9 +1262,11 @@ const expected = crypto
                               <span
                                 key={evt}
                                 className={`px-2 py-0.5 text-[11px] font-mono rounded border ${
-                                  evt.startsWith('saas.')
-                                    ? 'border-[#10B981]/35 bg-[#10B981]/10 text-emerald-200'
-                                    : 'border-[#FBBF24]/35 bg-[#FBBF24]/10 text-amber-200'
+                                  evt.startsWith('subscription.')
+                                    ? 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200'
+                                    : evt.startsWith('saas.')
+                                      ? 'border-[#10B981]/35 bg-[#10B981]/10 text-emerald-200'
+                                      : 'border-[#FBBF24]/35 bg-[#FBBF24]/10 text-amber-200'
                                 }`}
                               >
                                 {evt}
@@ -1386,10 +1422,11 @@ const expected = crypto
               Inspect HTTP delivery outcomes, response latency, and signed event envelopes.
             </p>
           </div>
-          <div className="inline-flex items-center gap-1 p-1 glass-card rounded-lg w-fit">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 glass-card rounded-lg w-fit">
             {(
               [
                 { id: 'ALL', label: 'All Events' },
+                { id: 'SUBSCRIPTIONS', label: 'Subscription Status' },
                 { id: 'PURCHASES', label: 'SaaS Purchases' },
                 { id: 'LEADS', label: 'Leads & CRM Sync' },
               ] as const
@@ -1556,6 +1593,43 @@ const expected = crypto
             </div>
 
             <form onSubmit={handleSaveEndpoint} className="p-6 space-y-5 overflow-y-auto">
+              {/* Third-Party CRM Quick Presets */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-300">
+                    Third-Party CRM Quick Presets
+                  </label>
+                  <span className="text-[11px] text-[#94A3B8]">
+                    Prefills events &amp; URL format
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {CRM_WEBHOOK_PRESETS.map((preset) => {
+                    const active = selectedCrmPresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applyCrmPreset(preset)}
+                        className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${
+                          active
+                            ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-200'
+                            : 'border-slate-800 bg-[#050C1D]/60 text-slate-300 hover:border-slate-600 hover:text-white'
+                        }`}
+                        title={preset.description}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedCrmPresetId && (
+                  <p className="text-[11px] text-cyan-300/90">
+                    {CRM_WEBHOOK_PRESETS.find((p) => p.id === selectedCrmPresetId)?.description}
+                  </p>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
                   Subscription Name *
@@ -1567,7 +1641,7 @@ const expected = crypto
                   maxLength={100}
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
-                  placeholder="e.g. Revenue Ops Billing & CRM Relay"
+                  placeholder="e.g. HubSpot Subscription Sync"
                   className="w-full px-3.5 py-2 text-sm input-obsidian rounded-lg"
                 />
               </div>
@@ -1581,7 +1655,7 @@ const expected = crypto
                   required
                   value={formUrl}
                   onChange={(e) => setFormUrl(e.target.value)}
-                  placeholder="https://hooks.yourcompany.com/growbizai/events"
+                  placeholder={formUrlPlaceholder}
                   className="w-full px-3.5 py-2 text-sm input-obsidian rounded-lg font-mono"
                 />
                 <p className="text-[11px] text-[#94A3B8] mt-1">
@@ -1599,10 +1673,19 @@ const expected = crypto
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setFormEvents([...PURCHASE_EVENTS, ...LEAD_EVENTS])}
+                      onClick={() =>
+                        setFormEvents([...SUBSCRIPTION_EVENTS, ...PURCHASE_EVENTS, ...LEAD_EVENTS])
+                      }
                       className="px-2 py-1 text-[11px] rounded border border-slate-700 text-slate-200 hover:border-[#10B981]/60"
                     >
                       All Events
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFormEvents([...SUBSCRIPTION_EVENTS])}
+                      className="px-2 py-1 text-[11px] rounded border border-slate-700 text-cyan-300 hover:border-cyan-400/60"
+                    >
+                      Subscription Status
                     </button>
                     <button
                       type="button"

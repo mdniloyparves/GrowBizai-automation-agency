@@ -21,6 +21,7 @@ import { OperationalAnalyticsDrawer } from '../components/OperationalAnalyticsDr
 import { ProductDemoModal } from '../components/ProductDemoModal';
 import { SafeImage } from '../components/SafeImage';
 import { SubscribeModal } from '../components/SubscribeModal';
+import { WorkflowPerformanceDashboard } from '../components/WorkflowPerformanceDashboard';
 import {
   AI_ASSISTANT_PRICING_PLANS,
   ALL_PRODUCT_PRICING_PLANS,
@@ -586,18 +587,18 @@ export function HomePage() {
               ))}
             </div>
           ) : (
-            <MotionStaggerGrid className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
               {[...products]
                 .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
                 .map((product) => (
-                <MotionStaggerItem key={product.id} className="h-full">
                   <motion.article
+                    key={product.id}
                     whileHover={{ y: -4 }}
                     transition={SPRING_SNAPPY}
-                    className="glass-card-navy-gold rounded-xl overflow-hidden h-full flex flex-col justify-between"
+                    className="glass-card-navy-gold rounded-xl overflow-x-clip h-full flex flex-col justify-between"
                   >
                   <div className="flex-1 flex flex-col">
-                    <div className="aspect-[4/3] w-full overflow-hidden border-b border-[#FBBF24]/15">
+                    <div className="aspect-[4/3] w-full overflow-hidden rounded-t-xl border-b border-[#FBBF24]/15">
                       <SafeImage
                         src={product.imageUrl}
                         alt={product.name}
@@ -734,9 +735,8 @@ export function HomePage() {
                     </button>
                   </div>
                   </motion.article>
-                </MotionStaggerItem>
               ))}
-            </MotionStaggerGrid>
+            </div>
           )}
         </div>
       </section>
@@ -746,6 +746,9 @@ export function HomePage() {
 
       {/* 5. Interactive AI Automation ROI Calculator */}
       <AiRoiCalculator onApplyToConsultation={handleApplyRoiEstimate} />
+
+      {/* 5b. Real-Time Recharts Workflow Performance & Latency Analytics */}
+      <WorkflowPerformanceDashboard variant="section" sectionId="performance-analytics" />
 
       {/* 6. Frequently Asked Questions */}
       <FaqSection onContactClick={() => scrollToSection('consultation')} />

@@ -20,7 +20,9 @@ import {
   createAirtmPaymentRequest,
   createSubscription,
   isDisposableEmail,
+  sanitizeWebsiteUrl,
 } from '../services/firestoreService';
+import { sendCheckoutEmailJsNotification } from '../services/emailjsService';
 import type {
   AirtmPaymentRequest,
   BillingCycle,
@@ -39,6 +41,9 @@ interface AirtmPaymentPanelProps {
   trialDays?: number;
   companyName?: string;
   onCompanyNameChange?: (value: string) => void;
+  websiteUrl?: string;
+  onWebsiteUrlChange?: (value: string) => void;
+  requireWebsiteUrl?: boolean;
   showCompanyField?: boolean;
   compact?: boolean;
   forcePaidOnly?: boolean;
@@ -64,6 +69,9 @@ export function AirtmPaymentPanel({
   trialDays = 0,
   companyName = '',
   onCompanyNameChange,
+  websiteUrl = '',
+  onWebsiteUrlChange,
+  requireWebsiteUrl = false,
   showCompanyField = false,
   compact = false,
   forcePaidOnly = false,
@@ -81,6 +89,7 @@ export function AirtmPaymentPanel({
   const [transactionId, setTransactionId] = useState('');
   const [guestName, setGuestName] = useState('');
   const [localCompany, setLocalCompany] = useState(companyName);
+  const [localWebsiteUrl, setLocalWebsiteUrl] = useState(websiteUrl);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [checkingTrial, setCheckingTrial] = useState(false);
@@ -104,6 +113,10 @@ export function AirtmPaymentPanel({
   useEffect(() => {
     setLocalCompany(companyName);
   }, [companyName]);
+
+  useEffect(() => {
+    setLocalWebsiteUrl(websiteUrl);
+  }, [websiteUrl]);
 
   useEffect(() => {
     if (externalTrialBlockedReason) {
@@ -262,6 +275,14 @@ export function AirtmPaymentPanel({
     }
 
     const resolvedCompany = (onCompanyNameChange ? companyName : localCompany).trim();
+    const rawWebsiteUrl = (onWebsiteUrlChange ? websiteUrl : localWebsiteUrl).trim();
+    const cleanWebsiteUrl = sanitizeWebsiteUrl(rawWebsiteUrl);
+    if ((requireWebsiteUrl || rawWebsiteUrl.length > 0) && !cleanWebsiteUrl) {
+      setError(
+        'Please enter a valid Website URL starting with https:// or http:// (e.g., https://example.com).',
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -288,6 +309,7 @@ export function AirtmPaymentPanel({
         emailVerified,
         userName: profile.displayName,
         companyName: resolvedCompany || profile.company || '',
+        ...(cleanWebsiteUrl ? { websiteUrl: cleanWebsiteUrl } : {}),
         productId,
         productName,
         appUrl,
@@ -331,6 +353,8 @@ export function AirtmPaymentPanel({
     const trimmedWallet = senderWalletNumber.trim();
     const trimmedTx = transactionId.trim();
     const resolvedCompany = (onCompanyNameChange ? companyName : localCompany).trim();
+    const rawWebsiteUrl = (onWebsiteUrlChange ? websiteUrl : localWebsiteUrl).trim();
+    const cleanWebsiteUrl = sanitizeWebsiteUrl(rawWebsiteUrl);
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setError(
@@ -355,6 +379,12 @@ export function AirtmPaymentPanel({
       );
       return;
     }
+    if ((requireWebsiteUrl || rawWebsiteUrl.length > 0) && !cleanWebsiteUrl) {
+      setError(
+        'Please enter a valid Website URL starting with https:// or http:// (e.g., https://example.com).',
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -366,6 +396,7 @@ export function AirtmPaymentPanel({
           userEmail: profile.email,
           userName: profile.displayName,
           companyName: resolvedCompany || profile.company || '',
+          ...(cleanWebsiteUrl ? { websiteUrl: cleanWebsiteUrl } : {}),
           productId,
           productName,
           appUrl,
@@ -394,6 +425,7 @@ export function AirtmPaymentPanel({
         userEmail: profile?.email ?? trimmedEmail,
         userName: profile?.displayName || guestName.trim() || trimmedEmail.split('@')[0],
         companyName: resolvedCompany || profile?.company || '',
+        ...(cleanWebsiteUrl ? { websiteUrl: cleanWebsiteUrl } : {}),
         productId,
         productName,
         planId,
@@ -406,6 +438,8 @@ export function AirtmPaymentPanel({
         ...(gatewayMethod === 'AIRTM' ? { clientAirtmEmail: trimmedEmail } : {}),
         transactionId: trimmedTx,
       });
+
+      void sendCheckoutEmailJsNotification(payment);
 
       const result = { payment, subscriptionId: linkedSubId };
       setSubmittedRecord(result);
@@ -639,28 +673,57 @@ export function AirtmPaymentPanel({
             </div>
 
             {showCompanyField && (
-              <div>
-                <label
-                  htmlFor={`trial-company-${productId}`}
-                  className="block text-xs font-medium text-slate-200 mb-1.5"
-                >
-                  Organization / Company Name (Optional)
-                </label>
-                <input
-                  id={`trial-company-${productId}`}
-                  type="text"
-                  maxLength={140}
-                  value={onCompanyNameChange ? companyName : localCompany}
-                  onChange={(e) => {
-                    if (onCompanyNameChange) {
-                      onCompanyNameChange(e.target.value);
-                    } else {
-                      setLocalCompany(e.target.value);
-                    }
-                  }}
-                  placeholder="e.g., Horizon Medical Center"
-                  className="w-full px-3.5 py-2 text-sm input-obsidian rounded-lg"
-                />
+              <div className="space-y-3">
+                <div>
+                  <label
+                    htmlFor={`trial-company-${productId}`}
+                    className="block text-xs font-medium text-slate-200 mb-1.5"
+                  >
+                    Organization / Company Name (Optional)
+                  </label>
+                  <input
+                    id={`trial-company-${productId}`}
+                    type="text"
+                    maxLength={140}
+                    value={onCompanyNameChange ? companyName : localCompany}
+                    onChange={(e) => {
+                      if (onCompanyNameChange) {
+                        onCompanyNameChange(e.target.value);
+                      } else {
+                        setLocalCompany(e.target.value);
+                      }
+                    }}
+                    placeholder="e.g., Horizon Medical Center"
+                    className="w-full px-3.5 py-2 text-sm input-obsidian rounded-lg"
+                  />
+                </div>
+                {requireWebsiteUrl && (
+                  <div>
+                    <label
+                      htmlFor={`trial-website-${productId}`}
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Your Website URL (e.g., https://example.com){' '}
+                      <span className="text-rose-400">*</span>
+                    </label>
+                    <input
+                      id={`trial-website-${productId}`}
+                      type="url"
+                      required
+                      maxLength={300}
+                      value={onWebsiteUrlChange ? websiteUrl : localWebsiteUrl}
+                      onChange={(e) => {
+                        if (onWebsiteUrlChange) {
+                          onWebsiteUrlChange(e.target.value);
+                        } else {
+                          setLocalWebsiteUrl(e.target.value);
+                        }
+                      }}
+                      placeholder="https://example.com"
+                      className="w-full px-3.5 py-2 text-sm input-obsidian rounded-lg"
+                    />
+                  </div>
+                )}
               </div>
             )}
 
@@ -878,6 +941,33 @@ export function AirtmPaymentPanel({
                         }
                       }}
                       placeholder="e.g., Horizon Medical Center"
+                      className="w-full px-3.5 py-2 text-sm input-obsidian rounded-lg"
+                    />
+                  </div>
+                )}
+                {requireWebsiteUrl && (
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor={`airtm-website-${productId}`}
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Your Website URL (e.g., https://example.com){' '}
+                      <span className="text-rose-400">*</span>
+                    </label>
+                    <input
+                      id={`airtm-website-${productId}`}
+                      type="url"
+                      required
+                      maxLength={300}
+                      value={onWebsiteUrlChange ? websiteUrl : localWebsiteUrl}
+                      onChange={(e) => {
+                        if (onWebsiteUrlChange) {
+                          onWebsiteUrlChange(e.target.value);
+                        } else {
+                          setLocalWebsiteUrl(e.target.value);
+                        }
+                      }}
+                      placeholder="https://example.com"
                       className="w-full px-3.5 py-2 text-sm input-obsidian rounded-lg"
                     />
                   </div>

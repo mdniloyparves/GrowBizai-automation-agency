@@ -244,6 +244,13 @@
           "type": "string",
           "maxLength": 140
         },
+        "websiteUrl": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 10,
+          "maxLength": 300,
+          "pattern": "^https?://[^\\s/$.?#].[^\\s]*$"
+        },
         "productId": {
           "type": "string",
           "minLength": 1,
@@ -713,6 +720,13 @@
           "type": "string",
           "maxLength": 140
         },
+        "websiteUrl": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 10,
+          "maxLength": 300,
+          "pattern": "^https?://[^\\s/$.?#].[^\\s]*$"
+        },
         "productId": {
           "type": "string",
           "minLength": 1,
@@ -1130,6 +1144,10 @@
             "saas.purchase.submitted",
             "saas.purchase.verified",
             "saas.trial.started",
+            "subscription.activated",
+            "subscription.cancelled",
+            "subscription.expired",
+            "subscription.status_changed",
             "lead.created",
             "lead.crm_synced"
           ]

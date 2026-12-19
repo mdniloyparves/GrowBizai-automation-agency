@@ -10,6 +10,7 @@ import {
   type KeywordProPlanId,
 } from '../data/keywordProDefaults';
 import { createAirtmPaymentRequest, createSubscription } from '../services/firestoreService';
+import { sendCheckoutEmailJsNotification } from '../services/emailjsService';
 import type { BillingCycle, GatewayPaymentMethod } from '../types/domain';
 
 interface KeywordProPricingModalProps {
@@ -144,6 +145,8 @@ export function KeywordProPricingModal({
         ...(gatewayMethod === 'AIRTM' ? { clientAirtmEmail: trimmedSender } : {}),
         transactionId: trimmedRef,
       });
+
+      void sendCheckoutEmailJsNotification(savedPayment);
 
       const order: AirtmOrderRecord = {
         id: savedPayment.id,

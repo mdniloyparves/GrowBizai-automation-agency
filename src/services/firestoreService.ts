@@ -128,6 +128,21 @@ function truncateStr(val: string | undefined, max: number): string {
   return (val ?? '').trim().slice(0, max);
 }
 
+export const WEBSITE_URL_PATTERN = /^https?:\/\/[^\s/$.?#].[^\s]*$/;
+
+export function sanitizeWebsiteUrl(val: string | undefined): string {
+  const trimmed = (val ?? '').trim().slice(0, 300);
+  if (!trimmed) return '';
+  if (trimmed.length < 10 || !WEBSITE_URL_PATTERN.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.hostname.includes('.') ? trimmed : '';
+  } catch {
+    return '';
+  }
+}
+
 function parseTimestamp(value: unknown, fallback = new Date()): Date {
   if (value instanceof Timestamp) return value.toDate();
   if (value instanceof Date) return value;
@@ -801,6 +816,7 @@ export interface CreateSubscriptionInput {
   emailVerified?: boolean;
   userName: string;
   companyName?: string;
+  websiteUrl?: string;
   productId: string;
   productName: string;
   appUrl: string;
@@ -1050,12 +1066,14 @@ export async function createSubscription(input: CreateSubscriptionInput): Promis
   const validUntilDate = trialEndDate ?? new Date(now.getTime() + paidDays * 24 * 60 * 60 * 1000);
   const initialStatus: SubscriptionStatus = isTrialRequest ? 'TRIAL_ACTIVE' : 'PENDING';
 
+  const cleanWebsiteUrl = sanitizeWebsiteUrl(input.websiteUrl);
   const normalized = {
     userId: cleanUid,
     userEmail: cleanUserEmail,
     ...(normalizedUserEmail ? { normalizedEmail: normalizedUserEmail } : {}),
     userName: truncateStr(input.userName, SCHEMA_LIMITS.NAME_MAX) || 'Client',
     companyName: truncateStr(input.companyName, SCHEMA_LIMITS.COMPANY_MAX),
+    ...(cleanWebsiteUrl ? { websiteUrl: cleanWebsiteUrl } : {}),
     productId: cleanProductId,
     productName: truncateStr(input.productName, SCHEMA_LIMITS.NAME_MAX),
     appUrl: truncateStr(input.appUrl, SCHEMA_LIMITS.URL_MAX),
@@ -1200,6 +1218,9 @@ function parseSubscriptionDoc(id: string, data: Record<string, unknown>): Subscr
         : normalizeEmailForTrialCheck(userEmail),
     userName: String(data.userName ?? ''),
     companyName: typeof data.companyName === 'string' ? data.companyName : '',
+    ...(typeof data.websiteUrl === 'string' && data.websiteUrl
+      ? { websiteUrl: data.websiteUrl }
+      : {}),
     productId: String(data.productId ?? ''),
     productName: String(data.productName ?? ''),
     appUrl: String(data.appUrl ?? ''),
@@ -2556,6 +2577,7 @@ export interface CreateAirtmPaymentInput {
   userEmail: string;
   userName: string;
   companyName?: string;
+  websiteUrl?: string;
   productId: string;
   productName: string;
   planId: string;
@@ -2587,6 +2609,9 @@ function parseAirtmPaymentDoc(id: string, data: Record<string, unknown>): AirtmP
     userName: String(data.userName ?? 'Client'),
     ...(typeof data.companyName === 'string' && data.companyName
       ? { companyName: data.companyName }
+      : {}),
+    ...(typeof data.websiteUrl === 'string' && data.websiteUrl
+      ? { websiteUrl: data.websiteUrl }
       : {}),
     productId: String(data.productId ?? ''),
     productName: String(data.productName ?? ''),
@@ -2635,6 +2660,7 @@ export async function createAirtmPaymentRequest(
     input.userId && input.userId !== 'guest' ? sanitizeId(input.userId) : 'guest';
   const cleanSubId = input.subscriptionId ? sanitizeId(input.subscriptionId) : '';
   const cleanCompany = truncateStr(input.companyName, SCHEMA_LIMITS.COMPANY_MAX);
+  const cleanWebsiteUrl = sanitizeWebsiteUrl(input.websiteUrl);
   const cleanClientAirtm = truncateStr(input.clientAirtmEmail, SCHEMA_LIMITS.EMAIL_MAX);
   const cleanSenderAccount = truncateStr(
     input.senderAccount || cleanClientAirtm,
@@ -2656,6 +2682,7 @@ export async function createAirtmPaymentRequest(
     userEmail: cleanUserEmail,
     userName: cleanUserName,
     ...(cleanCompany ? { companyName: cleanCompany } : {}),
+    ...(cleanWebsiteUrl ? { websiteUrl: cleanWebsiteUrl } : {}),
     productId: sanitizeId(input.productId),
     productName: truncateStr(input.productName, SCHEMA_LIMITS.NAME_MAX) || 'GrowBizAI Plan',
     planId: sanitizeId(input.planId),
@@ -2701,6 +2728,7 @@ export async function createAirtmPaymentRequest(
       userEmail: record.userEmail,
       userName: record.userName,
       companyName: record.companyName,
+      ...(record.websiteUrl ? { websiteUrl: record.websiteUrl } : {}),
       status: record.status,
     });
     return record;
@@ -2727,6 +2755,7 @@ export async function createAirtmPaymentRequest(
       userEmail: payload.userEmail,
       userName: payload.userName,
       companyName: payload.companyName,
+      ...(payload.websiteUrl ? { websiteUrl: payload.websiteUrl } : {}),
       status: payload.status,
     });
     return {
@@ -3234,6 +3263,10 @@ const VALID_WEBHOOK_EVENTS_SET = new Set<WebhookEventType>([
   'saas.purchase.submitted',
   'saas.purchase.verified',
   'saas.trial.started',
+  'subscription.activated',
+  'subscription.cancelled',
+  'subscription.expired',
+  'subscription.status_changed',
   'lead.created',
   'lead.crm_synced',
 ]);
@@ -3248,7 +3281,7 @@ function normalizeWebhookEvents(raw: unknown): WebhookEventType[] {
       ),
     ),
   );
-  return filtered.slice(0, 5);
+  return filtered.slice(0, 9);
 }
 
 function parseWebhookEndpointDoc(id: string, data: Record<string, unknown>): WebhookEndpointRecord {

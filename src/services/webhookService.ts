@@ -8,11 +8,108 @@ import type {
 export interface WebhookEventMetadata {
   id: WebhookEventType;
   label: string;
-  category: 'SaaS Purchases' | 'Leads & CRM Sync';
+  category: 'Subscription Status' | 'SaaS Purchases' | 'Leads & CRM Sync';
   description: string;
 }
 
+export interface CrmWebhookPreset {
+  id: 'hubspot' | 'salesforce' | 'pipedrive' | 'automation';
+  label: string;
+  defaultName: string;
+  urlPlaceholder: string;
+  description: string;
+  events: WebhookEventType[];
+}
+
+export const CRM_WEBHOOK_PRESETS: CrmWebhookPreset[] = [
+  {
+    id: 'hubspot',
+    label: 'HubSpot',
+    defaultName: 'HubSpot Subscription Sync',
+    urlPlaceholder: 'https://api.hubapi.com/automation/v4/webhook-triggers/your-trigger-id',
+    description: 'Updates HubSpot contact lifecycle stage and deal status on subscription changes.',
+    events: [
+      'subscription.activated',
+      'subscription.cancelled',
+      'subscription.expired',
+      'subscription.status_changed',
+      'lead.crm_synced',
+    ],
+  },
+  {
+    id: 'salesforce',
+    label: 'Salesforce',
+    defaultName: 'Salesforce Flow Webhook',
+    urlPlaceholder: 'https://your-org.my.salesforce.com/services/apexrest/growbiz/subscriptions',
+    description: 'Streams signed subscription activation, renewal, and churn updates to Salesforce.',
+    events: [
+      'subscription.activated',
+      'subscription.cancelled',
+      'subscription.expired',
+      'subscription.status_changed',
+      'lead.crm_synced',
+    ],
+  },
+  {
+    id: 'pipedrive',
+    label: 'Pipedrive',
+    defaultName: 'Pipedrive Revenue Sync',
+    urlPlaceholder: 'https://hooks.pipedrive.com/v1/incoming/your-webhook-token',
+    description: 'Notifies Pipedrive pipelines when client SaaS plans activate, extend, or cancel.',
+    events: [
+      'subscription.activated',
+      'subscription.cancelled',
+      'subscription.status_changed',
+      'saas.purchase.verified',
+      'lead.crm_synced',
+    ],
+  },
+  {
+    id: 'automation',
+    label: 'Zapier / Make / n8n',
+    defaultName: 'CRM Automation Catch Hook',
+    urlPlaceholder: 'https://hooks.zapier.com/hooks/catch/your-account/your-hook-id/',
+    description: 'Catch-hook relay for Zapier, Make.com, or n8n workflows connected to any CRM.',
+    events: [
+      'subscription.activated',
+      'subscription.cancelled',
+      'subscription.expired',
+      'subscription.status_changed',
+      'saas.purchase.submitted',
+      'saas.purchase.verified',
+    ],
+  },
+];
+
 export const WEBHOOK_EVENT_CATALOG: WebhookEventMetadata[] = [
+  {
+    id: 'subscription.activated',
+    label: 'Subscription Activated',
+    category: 'Subscription Status',
+    description:
+      'Fires in real time when an admin activates a subscription or verifies a client payment, unlocking SaaS access.',
+  },
+  {
+    id: 'subscription.cancelled',
+    label: 'Subscription Cancelled',
+    category: 'Subscription Status',
+    description:
+      'Fires immediately when an admin cancels a client subscription so CRMs can update churn & retention pipelines.',
+  },
+  {
+    id: 'subscription.expired',
+    label: 'Subscription Expired',
+    category: 'Subscription Status',
+    description:
+      'Fires when a subscription reaches its expiration boundary without renewal for automated CRM win-back flows.',
+  },
+  {
+    id: 'subscription.status_changed',
+    label: 'Subscription Status Changed',
+    category: 'Subscription Status',
+    description:
+      'Fires on every subscription lifecycle transition (activation, validity extension, cancellation, or expiry) with previous & new status.',
+  },
   {
     id: 'saas.purchase.submitted',
     label: 'SaaS Purchase Submitted',
@@ -137,6 +234,43 @@ export function buildSampleWebhookData(
   eventType: WebhookEventType,
   variant: 'default' | 'lifetime' = 'default',
 ): Record<string, unknown> {
+  if (
+    eventType === 'subscription.activated' ||
+    eventType === 'subscription.cancelled' ||
+    eventType === 'subscription.expired' ||
+    eventType === 'subscription.status_changed'
+  ) {
+    const isLifetime = variant === 'lifetime';
+    const previousStatus =
+      eventType === 'subscription.activated' || eventType === 'subscription.status_changed'
+        ? 'PENDING'
+        : 'ACTIVE';
+    const newStatus =
+      eventType === 'subscription.activated'
+        ? 'ACTIVE'
+        : eventType === 'subscription.cancelled'
+          ? 'CANCELLED'
+          : eventType === 'subscription.expired'
+            ? 'EXPIRED'
+            : 'ACTIVE';
+    return {
+      subscriptionId: `sub-test-${Date.now()}`,
+      previousStatus,
+      newStatus,
+      productId: isLifetime ? 'medicore-hms' : 'flowsync-crm',
+      productName: isLifetime ? 'MediCore HMS' : 'FlowSync CRM',
+      planId: isLifetime ? 'medicore-lifetime' : 'flowsync-pro-monthly',
+      planName: isLifetime ? 'One-Time / Lifetime License' : 'Growth Monthly Plan',
+      billingCycle: isLifetime ? 'LIFETIME' : 'MONTHLY',
+      amountUsd: isLifetime ? 599 : 99,
+      userEmail: 'ops.lead@acme-robotics.io',
+      userName: 'Alex Rivera',
+      companyName: 'Acme Robotics',
+      websiteUrl: 'https://acme-robotics.io',
+      validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      crmTarget: 'hubspot',
+    };
+  }
   if (eventType === 'lead.crm_synced') {
     return {
       syncId: `crm-test-${Date.now()}`,

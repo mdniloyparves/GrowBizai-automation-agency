@@ -172,7 +172,7 @@ service cloud.firestore {
           'status', 'validUntil', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'userId', 'userEmail', 'normalizedEmail', 'userName', 'companyName', 'productId', 'productName',
+          'userId', 'userEmail', 'normalizedEmail', 'userName', 'companyName', 'websiteUrl', 'productId', 'productName',
           'appUrl', 'planId', 'planName', 'billingCycle', 'amountUsd',
           'status', 'paymentMethod', 'recipientAccount', 'senderAccount',
           'airtmRecipientEmail', 'clientAirtmEmail', 'airtmTransactionId',
@@ -183,6 +183,7 @@ service cloud.firestore {
         (!('normalizedEmail' in data) || isValidEmail(data.normalizedEmail)) &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
         (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 140)) &&
+        (!('websiteUrl' in data) || isValidWebsiteUrl(data.websiteUrl)) &&
         isValidId(data.productId) &&
         data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 120 &&
         data.appUrl is string && data.appUrl.size() >= 1 && data.appUrl.size() <= 300 &&
@@ -220,7 +221,7 @@ service cloud.firestore {
           'transactionId', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'userId', 'subscriptionId', 'userEmail', 'userName', 'companyName',
+          'id', 'userId', 'subscriptionId', 'userEmail', 'userName', 'companyName', 'websiteUrl',
           'productId', 'productName', 'planId', 'planName', 'billingCycle', 'amountUsd',
           'paymentMethod', 'recipientAccount', 'senderAccount',
           'airtmRecipientEmail', 'clientAirtmEmail', 'transactionId', 'status',
@@ -232,6 +233,7 @@ service cloud.firestore {
         isValidEmail(data.userEmail) &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
         (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 140)) &&
+        (!('websiteUrl' in data) || isValidWebsiteUrl(data.websiteUrl)) &&
         isValidId(data.productId) &&
         data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 120 &&
         isValidId(data.planId) &&
@@ -450,11 +452,22 @@ service cloud.firestore {
         url.matches('^https://[^\\s/$.?#].[^\\s]*$');
     }
 
+    function isValidWebsiteUrl(url) {
+      return url is string &&
+        url.size() >= 10 &&
+        url.size() <= 300 &&
+        url.matches('^https?://[^\\s/$.?#].[^\\s]*$');
+    }
+
     function isValidWebhookEventType(evt) {
       return evt in [
         'saas.purchase.submitted',
         'saas.purchase.verified',
         'saas.trial.started',
+        'subscription.activated',
+        'subscription.cancelled',
+        'subscription.expired',
+        'subscription.status_changed',
         'lead.created',
         'lead.crm_synced'
       ];
@@ -463,12 +476,16 @@ service cloud.firestore {
     function isValidWebhookEventsList(items) {
       return items is list &&
         items.size() >= 1 &&
-        items.size() <= 5 &&
+        items.size() <= 9 &&
         isValidWebhookEventType(items[0]) &&
         (items.size() < 2 || isValidWebhookEventType(items[1])) &&
         (items.size() < 3 || isValidWebhookEventType(items[2])) &&
         (items.size() < 4 || isValidWebhookEventType(items[3])) &&
-        (items.size() < 5 || isValidWebhookEventType(items[4]));
+        (items.size() < 5 || isValidWebhookEventType(items[4])) &&
+        (items.size() < 6 || isValidWebhookEventType(items[5])) &&
+        (items.size() < 7 || isValidWebhookEventType(items[6])) &&
+        (items.size() < 8 || isValidWebhookEventType(items[7])) &&
+        (items.size() < 9 || isValidWebhookEventType(items[8]));
     }
 
     function isValidWebhookEndpoint(data) {

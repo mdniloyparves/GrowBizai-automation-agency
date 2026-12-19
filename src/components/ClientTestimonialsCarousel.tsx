@@ -299,7 +299,7 @@ export function ClientTestimonialsCarousel({
           aria-label="Client testimonials showcase"
           className="focus:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]/60 rounded-xl"
         >
-          <div className="glass-card-navy-gold rounded-xl p-6 sm:p-8 lg:p-10 overflow-hidden">
+          <div className="glass-card-navy-gold rounded-xl p-6 sm:p-8 lg:p-10 overflow-x-clip">
             <AnimatePresence mode="wait" custom={direction}>
               <motion.div
                 key={activeStory.id}

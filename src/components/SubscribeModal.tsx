@@ -12,6 +12,7 @@ import {
   checkTrialEligibility,
   createSubscription,
   isDisposableEmail,
+  sanitizeWebsiteUrl,
 } from '../services/firestoreService';
 import type { AirtmPaymentRequest, BillingCycle, PricingPlan, SaasProduct } from '../types/domain';
 
@@ -71,6 +72,7 @@ export function SubscribeModal({
   const [selectedPlanId, setSelectedPlanId] = useState<string>(defaultPlan?.id ?? '');
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(initialCycle);
   const [companyName, setCompanyName] = useState<string>(profile?.company ?? '');
+  const [websiteUrl, setWebsiteUrl] = useState<string>('');
   const [checkoutMode, setCheckoutMode] = useState<CheckoutMode>('AIRTM');
 
   const [trialBlockedReason, setTrialBlockedReason] = useState<string | null>(null);
@@ -92,6 +94,7 @@ export function SubscribeModal({
       setSelectedPlanId(resolveDefaultPlanId(nextProdId, agencyOnly));
       setBillingCycle(initialCycle);
       setCompanyName(profile?.company ?? '');
+      setWebsiteUrl('');
       setCheckoutMode('AIRTM');
       setTrialBlockedReason(null);
       setSubmitError(null);
@@ -178,6 +181,14 @@ export function SubscribeModal({
       return;
     }
 
+    const cleanWebsiteUrl = sanitizeWebsiteUrl(websiteUrl);
+    if (!cleanWebsiteUrl) {
+      setSubmitError(
+        'Please enter a valid Website URL starting with https:// or http:// (e.g., https://example.com).',
+      );
+      return;
+    }
+
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -187,6 +198,7 @@ export function SubscribeModal({
         emailVerified,
         userName: profile.displayName,
         companyName: companyName.trim(),
+        websiteUrl: cleanWebsiteUrl,
         productId: activeProduct ? activeProduct.id : 'agency-retainer',
         productName: activeProduct ? activeProduct.name : 'GrowBizAI Agency Retainer',
         appUrl: activeProduct ? activeProduct.appUrl : '/service',
@@ -571,6 +583,9 @@ export function SubscribeModal({
                   trialDays={isLifetime ? 0 : (activePlan?.trialDays ?? 0)}
                   companyName={companyName}
                   onCompanyNameChange={setCompanyName}
+                  websiteUrl={websiteUrl}
+                  onWebsiteUrlChange={setWebsiteUrl}
+                  requireWebsiteUrl
                   showCompanyField
                   compact
                   forcePaidOnly={isLifetime || Boolean(trialBlockedReason)}
@@ -624,6 +639,25 @@ export function SubscribeModal({
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
                       placeholder="e.g., Horizon Medical Center"
+                      className="w-full px-3.5 py-2.5 text-sm input-obsidian rounded-lg"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="sub-website-url"
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Your Website URL (e.g., https://example.com) <span className="text-rose-400">*</span>
+                    </label>
+                    <input
+                      id="sub-website-url"
+                      type="url"
+                      required
+                      maxLength={300}
+                      value={websiteUrl}
+                      onChange={(e) => setWebsiteUrl(e.target.value)}
+                      placeholder="https://example.com"
                       className="w-full px-3.5 py-2.5 text-sm input-obsidian rounded-lg"
                     />
                   </div>

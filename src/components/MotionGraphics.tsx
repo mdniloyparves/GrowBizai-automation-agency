@@ -126,14 +126,15 @@ export function MotionReveal({
   children,
   className = '',
   delay = 0,
-  yOffset = 16,
+  yOffset = 12,
 }: MotionRevealProps) {
+  const safeOffset = Math.min(Math.max(yOffset, 0), 14);
   return (
     <motion.div
-      initial={{ opacity: 0, y: yOffset }}
+      initial={{ opacity: 1, y: safeOffset }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.08 }}
-      transition={{ duration: 0.48, delay, ease: MOTION_EASE }}
+      viewport={{ once: true, amount: 0 }}
+      transition={{ duration: 0.4, delay, ease: MOTION_EASE }}
       className={className}
     >
       {children}
@@ -152,12 +153,12 @@ export function MotionStaggerGrid({
     <motion.div
       initial="hidden"
       whileInView="visible"
-      viewport={{ once: true, amount: 0.06 }}
+      viewport={{ once: true, amount: 0 }}
       variants={{
         hidden: {},
         visible: {
           transition: {
-            staggerChildren: 0.055,
+            staggerChildren: 0.04,
           },
         },
       }}
@@ -178,11 +179,11 @@ export function MotionStaggerItem({
   return (
     <motion.div
       variants={{
-        hidden: { opacity: 0, y: 16 },
+        hidden: { opacity: 1, y: 12 },
         visible: {
           opacity: 1,
           y: 0,
-          transition: { duration: 0.42, ease: MOTION_EASE },
+          transition: { duration: 0.36, ease: MOTION_EASE },
         },
       }}
       className={className}
@@ -210,7 +211,7 @@ export function CountUpMetric({
   className = '',
 }: CountUpMetricProps) {
   const ref = useRef<HTMLSpanElement | null>(null);
-  const inView = useInView(ref, { once: true, amount: 0.4 });
+  const inView = useInView(ref, { once: true, amount: 0 });
   const [display, setDisplay] = useState(value.toFixed(decimals));
 
   useEffect(() => {

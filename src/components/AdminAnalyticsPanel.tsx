@@ -5,12 +5,22 @@ import {
   CheckCircle2,
   CreditCard,
   DollarSign,
+  FileDown,
+  FileSpreadsheet,
   Link2,
   RefreshCw,
   Search,
   TrendingUp,
 } from 'lucide-react';
+import {
+  exportAdminAnalyticsCsv,
+  exportAdminAnalyticsPdf,
+} from '../utils/adminReportExports';
 import type { CrmAnalyticsResponse, CrmStatusResponse } from '../services/crmSyncService';
+import { ClientActivityTimeline } from './ClientActivityTimeline';
+import { GatewayMonthlyBreakdownTable } from './GatewayMonthlyBreakdownTable';
+import { GatewayRevenueChart } from './GatewayRevenueChart';
+import { WorkflowPerformanceDashboard } from './WorkflowPerformanceDashboard';
 import type {
   AgencyLead,
   AirtmPaymentRequest,
@@ -28,6 +38,7 @@ interface AdminAnalyticsPanelProps {
   crmStatus: CrmStatusResponse | null;
   onRefresh: () => void;
   refreshing: boolean;
+  onNavigateTab?: (tab: 'subscriptions' | 'airtm-payments') => void;
 }
 
 function formatUsd(amount: number): string {
@@ -48,9 +59,28 @@ export function AdminAnalyticsPanel({
   crmStatus,
   onRefresh,
   refreshing,
+  onNavigateTab,
 }: AdminAnalyticsPanelProps) {
   const [sourceFilter, setSourceFilter] = useState<'ALL' | CrmSyncSource>('ALL');
   const [logSearch, setLogSearch] = useState('');
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  const handleExportAnalytics = (format: 'CSV' | 'PDF') => {
+    const payload = {
+      subscriptions,
+      airtmPayments,
+      leads,
+      crmSyncLogs,
+      crmAnalytics,
+      crmStatus,
+    };
+    const filename =
+      format === 'CSV'
+        ? exportAdminAnalyticsCsv(payload)
+        : exportAdminAnalyticsPdf(payload);
+    setExportNotice(`Downloaded ${filename}`);
+    window.setTimeout(() => setExportNotice(null), 4500);
+  };
 
   const revenueStats = useMemo(() => {
     const activeSubs = subscriptions.filter((s) => s.status === 'ACTIVE');
@@ -231,15 +261,38 @@ export function AdminAnalyticsPanel({
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={refreshing}
-          onClick={onRefresh}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium btn-secondary-glass rounded-lg whitespace-nowrap shrink-0 disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          {refreshing ? 'Refreshing...' : 'Refresh Analytics'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {exportNotice && (
+            <span className="text-[11px] font-mono text-[#10B981] mr-1">
+              {exportNotice}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => handleExportAnalytics('CSV')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium btn-secondary-glass rounded-lg whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-[#10B981]" />
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => handleExportAnalytics('PDF')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold btn-gold-glow rounded-lg whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            Export PDF
+          </button>
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={onRefresh}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium btn-secondary-glass rounded-lg whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Refreshing...' : 'Refresh Analytics'}
+          </button>
+        </div>
       </div>
 
       {/* Top Revenue & Pipeline KPIs */}
@@ -298,6 +351,12 @@ export function AdminAnalyticsPanel({
           </p>
         </div>
       </div>
+
+      {/* Monthly Gateway Revenue Growth (Recharts) */}
+      <GatewayRevenueChart airtmPayments={airtmPayments} />
+
+      {/* Monthly Conversion Rates & Revenue Breakdown Table */}
+      <GatewayMonthlyBreakdownTable airtmPayments={airtmPayments} />
 
       {/* Gateway Breakdown & CRM Health Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -434,6 +493,13 @@ export function AdminAnalyticsPanel({
         </div>
       </div>
 
+      {/* Interactive Client Activity Timeline Feed */}
+      <ClientActivityTimeline
+        subscriptions={subscriptions}
+        airtmPayments={airtmPayments}
+        onNavigateTab={onNavigateTab}
+      />
+
       {/* CRM Sync Audit Log */}
       <div className="space-y-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -545,6 +611,9 @@ export function AdminAnalyticsPanel({
             </table>
           </div>
         </div>
+      </div>
+      <div className="pt-4 border-t border-slate-800/70">
+        <WorkflowPerformanceDashboard variant="embedded" />
       </div>
     </section>
   );

@@ -192,18 +192,18 @@ export function ProductsPage() {
                 <motion.article
                   key={product.id}
                   layout
-                  initial={{ opacity: 0, y: 16 }}
+                  initial={{ opacity: 1, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   whileHover={{ y: -4 }}
                   transition={{
                     duration: 0.35,
-                    delay: Math.min(idx * 0.03, 0.24),
+                    delay: Math.min(idx * 0.025, 0.2),
                     ease: MOTION_EASE,
                   }}
-                  className="glass-card-navy-gold rounded-xl overflow-hidden h-full flex flex-col justify-between"
+                  className="glass-card-navy-gold rounded-xl overflow-x-clip h-full flex flex-col justify-between"
                 >
                   <div className="flex-1 flex flex-col">
-                    <div className="aspect-[4/3] w-full overflow-hidden border-b border-[#FBBF24]/15">
+                    <div className="aspect-[4/3] w-full overflow-hidden rounded-t-xl border-b border-[#FBBF24]/15">
                       <SafeImage
                         src={product.imageUrl}
                         alt={product.name}

@@ -22,6 +22,10 @@ export type WebhookEventType =
   | 'saas.purchase.submitted'
   | 'saas.purchase.verified'
   | 'saas.trial.started'
+  | 'subscription.activated'
+  | 'subscription.cancelled'
+  | 'subscription.expired'
+  | 'subscription.status_changed'
   | 'lead.created'
   | 'lead.crm_synced';
 export type WebhookDeliveryStatus = 'delivered' | 'failed';
@@ -115,6 +119,7 @@ export interface SubscriptionRecord {
   normalizedEmail?: string;
   userName: string;
   companyName?: string;
+  websiteUrl?: string;
   productId: string;
   productName: string;
   appUrl: string;
@@ -157,6 +162,7 @@ export interface AirtmPaymentRequest {
   userEmail: string;
   userName: string;
   companyName?: string;
+  websiteUrl?: string;
   productId: string;
   productName: string;
   planId: string;
