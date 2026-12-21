@@ -664,9 +664,13 @@ service cloud.firestore {
     }
 
     match /trialClaims/{claimId} {
-      allow get: if isValidId(claimId);
+      allow get: if isValidId(claimId) && (
+        isAdmin() ||
+        (isSignedIn() && (claimId == request.auth.uid || claimId.matches('^em-[0-9a-f]{8}-[0-9a-f]{8}$')))
+      );
       allow list: if isAdmin();
       allow create: if isVerified() && isValidId(claimId) && isValidTrialClaim(incoming()) &&
+        (claimId == request.auth.uid || claimId.matches('^em-[0-9a-f]{8}-[0-9a-f]{8}$')) &&
         incoming().id == claimId &&
         incoming().userId == request.auth.uid &&
         incoming().createdAt == request.time &&
