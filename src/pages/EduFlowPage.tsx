@@ -59,7 +59,7 @@ export function EduFlowPage() {
   const [trialSchoolName, setTrialSchoolName] = useState('');
   const [trialCountry, setTrialCountry] = useState('United Kingdom');
   const [trialCurrency, setTrialCurrency] = useState<CurrencyCode>('GBP');
-  const [trialTimezone, setTrialTimezone] = useState('Europe/London');
+  const [trialTimezone] = useState('Europe/London');
   const [trialGateway, setTrialGateway] = useState<PaymentGatewayProvider>('AirTM');
   const [trialAdminEmail, setTrialAdminEmail] = useState('');
 

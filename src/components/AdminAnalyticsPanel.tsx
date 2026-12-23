@@ -16,6 +16,7 @@ import {
   exportAdminAnalyticsCsv,
   exportAdminAnalyticsPdf,
 } from '../utils/adminReportExports';
+import { formatUsd, normalizeGateway } from '../utils/formatters';
 import type { CrmAnalyticsResponse, CrmStatusResponse } from '../services/crmSyncService';
 import { ClientActivityTimeline } from './ClientActivityTimeline';
 import { GatewayMonthlyBreakdownTable } from './GatewayMonthlyBreakdownTable';
@@ -39,10 +40,6 @@ interface AdminAnalyticsPanelProps {
   onRefresh: () => void;
   refreshing: boolean;
   onNavigateTab?: (tab: 'subscriptions' | 'airtm-payments') => void;
-}
-
-function formatUsd(amount: number): string {
-  return `$${Math.round(amount).toLocaleString('en-US')}`;
 }
 
 function formatSignedUsd(amount: number): string {
@@ -105,10 +102,7 @@ export function AdminAnalyticsPanel({
     };
 
     for (const payment of airtmPayments) {
-      const gw =
-        payment.paymentMethod === 'BKASH' || payment.paymentMethod === 'NAGAD'
-          ? payment.paymentMethod
-          : 'AIRTM';
+      const gw = normalizeGateway(payment.paymentMethod);
       gatewayTotals[gw].count += 1;
       if (payment.status === 'VERIFIED') {
         gatewayTotals[gw].verified += Number(payment.amountUsd) || 0;

@@ -14,6 +14,12 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  formatUsd as formatUsdBase,
+  getGatewayLabel,
+  normalizeGateway,
+  sanitizeHttpUrl,
+} from '../utils/formatters';
 import type { AirtmPaymentRequest, SubscriptionRecord } from '../types/domain';
 
 export type ActivityEventKind =
@@ -60,39 +66,7 @@ interface ClientActivityTimelineProps {
 
 const DEFAULT_VISIBLE_COUNT = 15;
 
-function sanitizeWebsiteUrl(raw?: string): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function getGatewayLabel(gw?: 'AIRTM' | 'BKASH' | 'NAGAD'): string {
-  if (gw === 'BKASH') return 'bKash';
-  if (gw === 'NAGAD') return 'Nagad';
-  return 'AirTM';
-}
-
-function normalizeGateway(method?: string): 'AIRTM' | 'BKASH' | 'NAGAD' {
-  if (method === 'BKASH') return 'BKASH';
-  if (method === 'NAGAD') return 'NAGAD';
-  return 'AIRTM';
-}
-
-function formatUsd(amount: number): string {
-  return `$${Number(amount || 0).toLocaleString('en-US', {
-    minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
+const formatUsd = (amount: number): string => formatUsdBase(amount, { exact: true });
 
 function formatRelativeTime(date: Date): string {
   const diffMs = Date.now() - date.getTime();
@@ -209,7 +183,7 @@ export function ClientActivityTimeline({
         const ts = sub.updatedAt instanceof Date && !Number.isNaN(sub.updatedAt.getTime())
           ? sub.updatedAt
           : sub.createdAt;
-        const safeWebsite = sanitizeWebsiteUrl(sub.websiteUrl);
+        const safeWebsite = sanitizeHttpUrl(sub.websiteUrl);
         items.push({
           id: `sub-active-${sub.id}`,
           kind: 'subscription_approval',
@@ -256,7 +230,7 @@ export function ClientActivityTimeline({
           sub.trialStartDate instanceof Date && !Number.isNaN(sub.trialStartDate.getTime())
             ? sub.trialStartDate
             : sub.createdAt;
-        const safeWebsite = sanitizeWebsiteUrl(sub.websiteUrl);
+        const safeWebsite = sanitizeHttpUrl(sub.websiteUrl);
         const remaining = formatTrialDaysRemaining(sub.trialEndDate ?? sub.validUntil);
         items.push({
           id: `sub-trial-${sub.id}`,
@@ -303,7 +277,7 @@ export function ClientActivityTimeline({
           : payment.updatedAt instanceof Date && !Number.isNaN(payment.updatedAt.getTime())
             ? payment.updatedAt
             : payment.createdAt;
-      const safeWebsite = sanitizeWebsiteUrl(payment.websiteUrl);
+      const safeWebsite = sanitizeHttpUrl(payment.websiteUrl);
       const statusMeta: { label: string; tone: ActivityItem['statusTone'] } =
         payment.status === 'VERIFIED'
           ? { label: 'Verified', tone: 'emerald' }

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Table2 } from 'lucide-react';
+import { formatUsd, normalizeGateway } from '../utils/formatters';
 import type { AirtmPaymentRequest } from '../types/domain';
 
 type MonthRange = 6 | 12;
@@ -61,10 +62,6 @@ function addBuckets(a: GatewayBucket, b: GatewayBucket): GatewayBucket {
     rejectedUsd: a.rejectedUsd + b.rejectedUsd,
     conversionPct: null,
   });
-}
-
-function formatUsd(amount: number): string {
-  return `$${Math.round(amount).toLocaleString('en-US')}`;
 }
 
 function conversionTone(pct: number | null): string {
@@ -158,12 +155,8 @@ export function GatewayMonthlyBreakdownTable({
       if (!row) continue;
 
       const amount = Math.max(0, Number(payment.amountUsd) || 0);
-      const gwBucket =
-        payment.paymentMethod === 'BKASH'
-          ? row.bkash
-          : payment.paymentMethod === 'NAGAD'
-            ? row.nagad
-            : row.airtm;
+      const gw = normalizeGateway(payment.paymentMethod);
+      const gwBucket = gw === 'BKASH' ? row.bkash : gw === 'NAGAD' ? row.nagad : row.airtm;
 
       gwBucket.submitted += 1;
       row.total.submitted += 1;

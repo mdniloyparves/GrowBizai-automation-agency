@@ -30,6 +30,7 @@ import {
   exportSubscriptionsCsv,
   exportSubscriptionsPdf,
 } from '../utils/adminReportExports';
+import { getGatewayLabel } from '../utils/formatters';
 import {
   syncWebhookEndpointsToServer,
   triggerOutboundWebhookEvent,
@@ -827,12 +828,7 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
       }
 
       await loadAll();
-      const gwLabel =
-        payment.paymentMethod === 'BKASH'
-          ? 'bKash'
-          : payment.paymentMethod === 'NAGAD'
-            ? 'Nagad'
-            : 'AirTM';
+      const gwLabel = getGatewayLabel(payment.paymentMethod);
       const senderInfo = payment.senderAccount || payment.clientAirtmEmail || payment.userEmail;
       void triggerOutboundWebhookEvent('saas.purchase.verified', {
         paymentId: payment.id,
@@ -1774,12 +1770,7 @@ export function AdminPage({ forcedTab }: { forcedTab?: AdminTab }) {
                   ) : (
                     filteredAirtmPayments.map((payment) => {
                       const isProcessing = processingPaymentId === payment.id;
-                      const gwLabel =
-                        payment.paymentMethod === 'BKASH'
-                          ? 'bKash'
-                          : payment.paymentMethod === 'NAGAD'
-                            ? 'Nagad'
-                            : 'AirTM';
+                      const gwLabel = getGatewayLabel(payment.paymentMethod);
                       const senderDisplay =
                         payment.senderAccount || payment.clientAirtmEmail || payment.userEmail;
                       return (

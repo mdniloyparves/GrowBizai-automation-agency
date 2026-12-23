@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { formatUsd, normalizeGateway } from './formatters';
 import type { CrmAnalyticsResponse, CrmStatusResponse } from '../services/crmSyncService';
 import type {
   AgencyLead,
@@ -18,10 +19,6 @@ export interface AdminAnalyticsExportInput {
 
 function getDateStamp(): string {
   return new Date().toISOString().slice(0, 10);
-}
-
-function formatUsd(amount: number): string {
-  return `$${Math.round(amount).toLocaleString('en-US')}`;
 }
 
 function formatShortDate(date: Date): string {
@@ -78,10 +75,7 @@ function computeAnalyticsSummary(input: AdminAnalyticsExportInput) {
   };
 
   for (const payment of input.airtmPayments) {
-    const gw =
-      payment.paymentMethod === 'BKASH' || payment.paymentMethod === 'NAGAD'
-        ? payment.paymentMethod
-        : 'AIRTM';
+    const gw = normalizeGateway(payment.paymentMethod);
     gatewayTotals[gw].count += 1;
     if (payment.status === 'VERIFIED') {
       gatewayTotals[gw].verified += Number(payment.amountUsd) || 0;
@@ -174,8 +168,9 @@ function computeAnalyticsSummary(input: AdminAnalyticsExportInput) {
     const bucket = monthMap.get(key);
     if (!bucket) continue;
     const amount = Math.max(0, Number(payment.amountUsd) || 0);
-    if (payment.paymentMethod === 'BKASH') bucket.bkash += amount;
-    else if (payment.paymentMethod === 'NAGAD') bucket.nagad += amount;
+    const gw = normalizeGateway(payment.paymentMethod);
+    if (gw === 'BKASH') bucket.bkash += amount;
+    else if (gw === 'NAGAD') bucket.nagad += amount;
     else bucket.airtm += amount;
     bucket.total += amount;
     bucket.txCount += 1;

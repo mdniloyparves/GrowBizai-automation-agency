@@ -12,6 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { formatUsd } from '../utils/formatters';
 import type { AirtmPaymentRequest } from '../types/domain';
 
 type MonthWindow = 6 | 12;
@@ -35,10 +36,6 @@ interface MonthlyGatewayDatum {
 
 interface GatewayRevenueChartProps {
   airtmPayments: AirtmPaymentRequest[];
-}
-
-function formatUsd(amount: number): string {
-  return `$${Math.round(amount).toLocaleString('en-US')}`;
 }
 
 function formatAxisUsd(amount: number): string {
