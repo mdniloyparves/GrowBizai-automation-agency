@@ -1,7 +1,6 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
-import appletConfig from '../../firebase-applet-config.json';
 
 interface FirebaseClientConfig {
   apiKey: string;
@@ -10,14 +9,25 @@ interface FirebaseClientConfig {
   storageBucket: string;
   messagingSenderId: string;
   appId: string;
+  measurementId?: string;
   firestoreDatabaseId?: string;
 }
 
+export const DEFAULT_FIREBASE_CONFIG: FirebaseClientConfig = {
+  apiKey: 'AIzaSyAuLf0yvnTxjKA6mVyqw5Qpx8n88A2xOVk',
+  authDomain: 'cyberguard-ai-fb349.firebaseapp.com',
+  projectId: 'cyberguard-ai-fb349',
+  storageBucket: 'cyberguard-ai-fb349.firebasestorage.app',
+  messagingSenderId: '94564336013',
+  appId: '1:94564336013:web:f855aa6fdaafa8a6dc3dc4',
+  measurementId: 'G-H97WB1SWNW',
+};
+
 function resolveFirebaseConfig(): { config: FirebaseClientConfig | null; isMockMode: boolean } {
-  const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY as string | undefined;
-  const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined;
-  const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
-  const envAppId = import.meta.env.VITE_FIREBASE_APP_ID as string | undefined;
+  const envApiKey = (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined)?.trim();
+  const envProjectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim();
+  const envAuthDomain = (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim();
+  const envAppId = (import.meta.env.VITE_FIREBASE_APP_ID as string | undefined)?.trim();
 
   if (envApiKey && envProjectId && envAuthDomain && envAppId) {
     return {
@@ -25,36 +35,29 @@ function resolveFirebaseConfig(): { config: FirebaseClientConfig | null; isMockM
         apiKey: envApiKey,
         authDomain: envAuthDomain,
         projectId: envProjectId,
-        storageBucket: (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined) || `${envProjectId}.firebasestorage.app`,
-        messagingSenderId: (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined) || '',
+        storageBucket:
+          (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined)?.trim() ||
+          `${envProjectId}.firebasestorage.app`,
+        messagingSenderId:
+          (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined)?.trim() || '',
         appId: envAppId,
-        firestoreDatabaseId: (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined) || undefined,
+        measurementId:
+          (import.meta.env.VITE_FIREBASE_MEASUREMENT_ID as string | undefined)?.trim() || undefined,
+        firestoreDatabaseId:
+          (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim() || undefined,
       },
       isMockMode: false,
     };
   }
 
-  if (
-    appletConfig &&
-    appletConfig.apiKey &&
-    appletConfig.projectId &&
-    appletConfig.projectId !== 'remixed-project-id'
-  ) {
-    return {
-      config: {
-        apiKey: appletConfig.apiKey,
-        authDomain: appletConfig.authDomain,
-        projectId: appletConfig.projectId,
-        storageBucket: appletConfig.storageBucket,
-        messagingSenderId: appletConfig.messagingSenderId,
-        appId: appletConfig.appId,
-        firestoreDatabaseId: appletConfig.firestoreDatabaseId || undefined,
-      },
-      isMockMode: false,
-    };
-  }
-
-  return { config: null, isMockMode: true };
+  return {
+    config: {
+      ...DEFAULT_FIREBASE_CONFIG,
+      firestoreDatabaseId:
+        (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim() || undefined,
+    },
+    isMockMode: false,
+  };
 }
 
 const resolved = resolveFirebaseConfig();

@@ -3068,16 +3068,7 @@ async function startServer(): Promise<void> {
   function loadFirebaseWebApiKey(): string {
     const envKey = (process.env.VITE_FIREBASE_API_KEY ?? '').trim();
     if (envKey) return envKey;
-    try {
-      const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
-      if (fs.existsSync(cfgPath)) {
-        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { apiKey?: string };
-        return typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
-      }
-    } catch {
-      // ignore config read issues
-    }
-    return '';
+    return 'AIzaSyAuLf0yvnTxjKA6mVyqw5Qpx8n88A2xOVk';
   }
 
   const firebaseWebApiKey = loadFirebaseWebApiKey();

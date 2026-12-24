@@ -1,8 +1,12 @@
 import {
   GoogleAuthProvider,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -26,6 +30,13 @@ import {
 } from '../services/firestoreService';
 import type { UserProfile, UserRole } from '../types/domain';
 
+export interface EmailSignUpResult {
+  ok: boolean;
+  email?: string;
+  verificationSent?: boolean;
+  error?: string;
+}
+
 interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
@@ -35,6 +46,14 @@ interface AuthContextValue {
   isMockAuth: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<UserProfile | null>;
+  signUpWithEmail: (params: {
+    name: string;
+    email: string;
+    password: string;
+  }) => Promise<EmailSignUpResult>;
+  signInWithEmail: (email: string, password: string) => Promise<UserProfile | null>;
+  resendVerificationEmail: () => Promise<{ ok: boolean; message: string }>;
+  reloadUserVerification: () => Promise<boolean>;
   mockSignIn: (role: UserRole, email?: string) => Promise<UserProfile>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -43,6 +62,36 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 const MOCK_SESSION_KEY = 'growbizai_mock_session';
+
+function mapFirebaseAuthError(err: unknown, fallback: string): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Please sign in instead.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Invalid email or password. Please check your credentials and try again.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a minute before trying again.';
+    case 'auth/operation-not-allowed':
+      return 'Email/Password sign-in is not enabled yet in Firebase Console (Authentication → Sign-in method).';
+    case 'auth/network-request-failed':
+      return 'Network error while reaching Firebase Authentication. Please check your connection.';
+    case 'auth/unauthorized-domain':
+      return 'This app domain is not authorized yet in Firebase Console (Authentication → Settings → Authorized domains).';
+    default:
+      return err instanceof Error ? err.message : fallback;
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -183,11 +232,138 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(cred.user);
       return await hydrateUserProfile(cred.user);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to sign in with Google.';
+      const msg = mapFirebaseAuthError(err, 'Unable to sign in with Google.');
       if (!msg.includes('popup-closed-by-user')) {
         setAuthError(msg);
       }
       return null;
+    }
+  }, [hydrateUserProfile]);
+
+  const signUpWithEmail = useCallback(
+    async ({
+      name,
+      email,
+      password,
+    }: {
+      name: string;
+      email: string;
+      password: string;
+    }): Promise<EmailSignUpResult> => {
+      setAuthError(null);
+      if (isMockMode || !auth) {
+        const msg = 'Firebase Authentication is not configured in this environment.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+
+      const cleanEmail = email.trim().toLowerCase();
+      const cleanName = name.trim();
+
+      if (isDisposableEmail(cleanEmail)) {
+        setAuthError(DISPOSABLE_EMAIL_ERROR_MESSAGE);
+        return { ok: false, error: DISPOSABLE_EMAIL_ERROR_MESSAGE };
+      }
+      if (password.length < 6) {
+        const msg = 'Password must be at least 6 characters long.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+        if (cleanName) {
+          await updateProfile(cred.user, { displayName: cleanName });
+        }
+
+        let verificationSent = false;
+        try {
+          await sendEmailVerification(cred.user);
+          verificationSent = true;
+        } catch (verifyErr) {
+          setAuthError(
+            mapFirebaseAuthError(
+              verifyErr,
+              'Account created, but we could not send the verification email yet. Click Resend below.',
+            ),
+          );
+        }
+
+        setUser(cred.user);
+        await hydrateUserProfile(cred.user);
+        return {
+          ok: true,
+          email: cred.user.email ?? cleanEmail,
+          verificationSent,
+        };
+      } catch (err) {
+        const msg = mapFirebaseAuthError(err, 'Unable to create account. Please try again.');
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [hydrateUserProfile],
+  );
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string): Promise<UserProfile | null> => {
+      setAuthError(null);
+      if (isMockMode || !auth) {
+        setAuthError('Firebase Authentication is not configured in this environment.');
+        return null;
+      }
+
+      const cleanEmail = email.trim().toLowerCase();
+      if (isDisposableEmail(cleanEmail)) {
+        setAuthError(DISPOSABLE_EMAIL_ERROR_MESSAGE);
+        return null;
+      }
+
+      try {
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        setUser(cred.user);
+        return await hydrateUserProfile(cred.user);
+      } catch (err) {
+        setAuthError(mapFirebaseAuthError(err, 'Unable to sign in with email and password.'));
+        return null;
+      }
+    },
+    [hydrateUserProfile],
+  );
+
+  const resendVerificationEmail = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    if (!auth?.currentUser) {
+      return { ok: false, message: 'No signed-in account found. Please sign in first.' };
+    }
+    try {
+      await sendEmailVerification(auth.currentUser);
+      return {
+        ok: true,
+        message: `Verification email re-sent to ${auth.currentUser.email}. Please check your Inbox and Spam/Junk folder.`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: mapFirebaseAuthError(
+          err,
+          'Could not resend verification email. Please wait a minute and try again.',
+        ),
+      };
+    }
+  }, []);
+
+  const reloadUserVerification = useCallback(async (): Promise<boolean> => {
+    if (!auth?.currentUser) return false;
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const refreshed = auth.currentUser;
+      setUser(refreshed);
+      await hydrateUserProfile(refreshed);
+      return Boolean(refreshed.emailVerified);
+    } catch (err) {
+      setAuthError(mapFirebaseAuthError(err, 'Unable to refresh verification status.'));
+      return false;
     }
   }, [hydrateUserProfile]);
 
@@ -260,6 +436,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isMockAuth: isMockMode,
       authError,
       signInWithGoogle,
+      signUpWithEmail,
+      signInWithEmail,
+      resendVerificationEmail,
+      reloadUserVerification,
       mockSignIn,
       signOut,
       refreshProfile,
@@ -273,6 +453,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       computedIsAdmin,
       authError,
       signInWithGoogle,
+      signUpWithEmail,
+      signInWithEmail,
+      resendVerificationEmail,
+      reloadUserVerification,
       mockSignIn,
       signOut,
       refreshProfile,
