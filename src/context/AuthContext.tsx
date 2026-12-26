@@ -368,6 +368,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [hydrateUserProfile]);
 
   const mockSignIn = useCallback(async (role: UserRole, customEmail?: string): Promise<UserProfile> => {
+    if (!isMockMode || !import.meta.env.DEV) {
+      throw new Error('Mock sign-in is disabled.');
+    }
     setAuthError(null);
     const email =
       customEmail ||

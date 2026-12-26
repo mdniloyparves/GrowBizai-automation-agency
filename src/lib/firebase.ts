@@ -1,6 +1,13 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
+import appletConfig from '../../firebase-applet-config.json';
 
 interface FirebaseClientConfig {
   apiKey: string;
@@ -13,21 +20,12 @@ interface FirebaseClientConfig {
   firestoreDatabaseId?: string;
 }
 
-export const DEFAULT_FIREBASE_CONFIG: FirebaseClientConfig = {
-  apiKey: 'AIzaSyAuLf0yvnTxjKA6mVyqw5Qpx8n88A2xOVk',
-  authDomain: 'cyberguard-ai-fb349.firebaseapp.com',
-  projectId: 'cyberguard-ai-fb349',
-  storageBucket: 'cyberguard-ai-fb349.firebasestorage.app',
-  messagingSenderId: '94564336013',
-  appId: '1:94564336013:web:f855aa6fdaafa8a6dc3dc4',
-  measurementId: 'G-H97WB1SWNW',
-};
-
 function resolveFirebaseConfig(): { config: FirebaseClientConfig | null; isMockMode: boolean } {
   const envApiKey = (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined)?.trim();
   const envProjectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim();
   const envAuthDomain = (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim();
   const envAppId = (import.meta.env.VITE_FIREBASE_APP_ID as string | undefined)?.trim();
+  const envDatabaseId = (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim();
 
   if (envApiKey && envProjectId && envAuthDomain && envAppId) {
     return {
@@ -43,8 +41,7 @@ function resolveFirebaseConfig(): { config: FirebaseClientConfig | null; isMockM
         appId: envAppId,
         measurementId:
           (import.meta.env.VITE_FIREBASE_MEASUREMENT_ID as string | undefined)?.trim() || undefined,
-        firestoreDatabaseId:
-          (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim() || undefined,
+        firestoreDatabaseId: envDatabaseId || undefined,
       },
       isMockMode: false,
     };
@@ -52,9 +49,14 @@ function resolveFirebaseConfig(): { config: FirebaseClientConfig | null; isMockM
 
   return {
     config: {
-      ...DEFAULT_FIREBASE_CONFIG,
-      firestoreDatabaseId:
-        (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim() || undefined,
+      apiKey: appletConfig.apiKey,
+      authDomain: appletConfig.authDomain,
+      projectId: appletConfig.projectId,
+      storageBucket: appletConfig.storageBucket,
+      messagingSenderId: appletConfig.messagingSenderId,
+      appId: appletConfig.appId,
+      measurementId: appletConfig.measurementId || undefined,
+      firestoreDatabaseId: envDatabaseId || appletConfig.firestoreDatabaseId || undefined,
     },
     isMockMode: false,
   };
@@ -69,9 +71,19 @@ let authInstance: Auth | null = null;
 
 if (resolved.config) {
   app = initializeApp(resolved.config);
-  dbInstance = resolved.config.firestoreDatabaseId
-    ? getFirestore(app, resolved.config.firestoreDatabaseId)
-    : getFirestore(app);
+  try {
+    dbInstance = resolved.config.firestoreDatabaseId
+      ? initializeFirestore(
+          app,
+          { experimentalAutoDetectLongPolling: true },
+          resolved.config.firestoreDatabaseId,
+        )
+      : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  } catch {
+    dbInstance = resolved.config.firestoreDatabaseId
+      ? getFirestore(app, resolved.config.firestoreDatabaseId)
+      : getFirestore(app);
+  }
   authInstance = getAuth(app);
 }
 

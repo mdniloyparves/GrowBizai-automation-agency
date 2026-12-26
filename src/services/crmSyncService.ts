@@ -1,3 +1,4 @@
+import { auth } from '../lib/firebase';
 import { recordCrmSyncLog } from './firestoreService';
 import type { RoiPlanId } from '../types/domain';
 
@@ -127,7 +128,13 @@ export async function fetchCrmStatus(): Promise<CrmStatusResponse> {
 
 export async function fetchCrmAnalytics(): Promise<CrmAnalyticsResponse | null> {
   try {
-    const res = await fetch('/api/crm/analytics');
+    const token = auth?.currentUser ? await auth.currentUser.getIdToken() : null;
+    if (!token) return null;
+    const res = await fetch('/api/crm/analytics', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
     if (!res.ok) return null;
     return (await res.json()) as CrmAnalyticsResponse;
   } catch {

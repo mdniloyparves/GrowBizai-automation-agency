@@ -117,8 +117,88 @@ function normalizeHistory(
 
 async function startServer(): Promise<void> {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   const port = Number(process.env.PORT || 3000);
   const isProd = process.env.NODE_ENV === 'production';
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), payment=()');
+    if (isProd) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
+  function createSlidingWindowLimiter(maxRequests: number, windowMs: number) {
+    const buckets = new Map<string, number[]>();
+    return (ipKey: string): boolean => {
+      const now = Date.now();
+      const recent = (buckets.get(ipKey) ?? []).filter((ts) => now - ts < windowMs);
+      if (recent.length >= maxRequests) {
+        buckets.set(ipKey, recent);
+        return false;
+      }
+      if (buckets.size > 1000) {
+        for (const [key, timestamps] of buckets.entries()) {
+          if (timestamps.every((ts) => now - ts >= windowMs)) {
+            buckets.delete(key);
+          }
+        }
+      }
+      recent.push(now);
+      buckets.set(ipKey, recent);
+      return true;
+    };
+  }
+
+  const aiHeavyLimiter = createSlidingWindowLimiter(15, 60_000);
+  const aiStandardLimiter = createSlidingWindowLimiter(30, 60_000);
+  const roiEmailLimiter = createSlidingWindowLimiter(10, 60_000);
+  const liveTranslateWsLimiter = createSlidingWindowLimiter(20, 60_000);
+  const LIVE_TRANSLATE_MAX_WS_CLIENTS = 30;
+
+  const AI_HEAVY_PATHS = new Set([
+    '/api/billflow/scan-receipt',
+    '/api/sales-agent/transcribe',
+    '/api/sales-agent/tts',
+  ]);
+  const AI_STANDARD_PATHS = new Set([
+    '/api/ai-assistant/chat',
+    '/api/leadflow/generate-email',
+    '/api/billflow/parse-invoice-items',
+    '/api/billflow/insights',
+    '/api/clipforge/repurpose',
+    '/api/voxflow/reply',
+    '/api/voxflow/analyze-call',
+    '/api/keyword-pro/research',
+    '/api/keyword-pro/content-ideas',
+    '/api/sales-agent/chat',
+  ]);
+
+  app.use((req, res, next) => {
+    if (req.method !== 'POST') {
+      next();
+      return;
+    }
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rawPath = (req.path || '').replace(/\/+$/, '');
+    if (AI_HEAVY_PATHS.has(rawPath) && !aiHeavyLimiter(clientIp)) {
+      res.status(429).json({ error: 'Rate limit exceeded for media AI requests. Please wait a minute.' });
+      return;
+    }
+    if (AI_STANDARD_PATHS.has(rawPath) && !aiStandardLimiter(clientIp)) {
+      res.status(429).json({ error: 'Rate limit exceeded for AI requests. Please wait a minute.' });
+      return;
+    }
+    if (rawPath === '/api/roi-calculator/send-breakdown' && !roiEmailLimiter(clientIp)) {
+      res.status(429).json({ error: 'Too many email report requests. Please wait a minute.' });
+      return;
+    }
+    next();
+  });
 
   // Real-time automated workflow performance telemetry (server-authoritative, bounded, zero PII)
   const TELEMETRY_BUFFER_LIMIT = 240;
@@ -2427,7 +2507,12 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.get('/api/crm/analytics', (_req: Request, res: Response) => {
+  app.get('/api/crm/analytics', async (req: Request, res: Response) => {
+    const auth = await verifySuperAdminRequest(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
     const hubspotToken = (process.env.HUBSPOT_ACCESS_TOKEN ?? '').trim();
     const sfToken = (process.env.SALESFORCE_ACCESS_TOKEN ?? '').trim();
     const sfInstance = (process.env.SALESFORCE_INSTANCE_URL ?? '').trim();
@@ -3068,7 +3153,13 @@ async function startServer(): Promise<void> {
   function loadFirebaseWebApiKey(): string {
     const envKey = (process.env.VITE_FIREBASE_API_KEY ?? '').trim();
     if (envKey) return envKey;
-    return 'AIzaSyAuLf0yvnTxjKA6mVyqw5Qpx8n88A2xOVk';
+    try {
+      const raw = fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8');
+      const parsed = JSON.parse(raw) as { apiKey?: unknown };
+      return typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+    } catch {
+      return '';
+    }
   }
 
   const firebaseWebApiKey = loadFirebaseWebApiKey();
@@ -3842,7 +3933,7 @@ async function startServer(): Promise<void> {
 
       const payloadData =
         body.data && typeof body.data === 'object' && !Array.isArray(body.data)
-          ? (body.data as Record<string, unknown>)
+          ? sanitizeWebhookPayloadData(body.data)
           : {};
 
       const summary = await dispatchWebhookEvent(eventType, payloadData);
@@ -3912,6 +4003,20 @@ async function startServer(): Promise<void> {
   });
 
   liveTranslateWss.on('connection', async (clientWs, request) => {
+    const wsClientIp =
+      (typeof request.headers['x-forwarded-for'] === 'string'
+        ? request.headers['x-forwarded-for'].split(',')[0]?.trim()
+        : undefined) ||
+      request.socket.remoteAddress ||
+      'unknown';
+    if (liveTranslateWss.clients.size > LIVE_TRANSLATE_MAX_WS_CLIENTS) {
+      clientWs.close(1013, 'Live translation capacity reached. Please retry shortly.');
+      return;
+    }
+    if (!liveTranslateWsLimiter(wsClientIp)) {
+      clientWs.close(1008, 'Rate limit exceeded. Please wait before reconnecting.');
+      return;
+    }
     if (!liveAi) {
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.send(JSON.stringify({ error: 'Server AI configuration is unavailable.' }));
